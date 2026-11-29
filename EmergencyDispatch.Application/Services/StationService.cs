@@ -282,7 +282,9 @@ public class StationService : IStationService
             LastLocationUpdateAt = r.LastLocationUpdateAt,
             StationId = station.Id,
             StationName = station.Name,
-            CreatedAt = r.CreatedAt
+            CreatedAt = r.CreatedAt,
+            UpdatedAt = r.UpdatedAt,
+            CoolDownUntil = r.CoolDownUntil
         }).ToList() ?? new List<RescueUnitResponseDto>();
 
         var staff = station.StaffMembers?.Select(u => new StationStaffMemberDto

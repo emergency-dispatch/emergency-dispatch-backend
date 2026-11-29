@@ -427,7 +427,9 @@ public class RescueUnitService : IRescueUnitService
             LastLocationUpdateAt = unit.LastLocationUpdateAt,
             StationId = unit.StationId,
             StationName = unit.Station?.Name ?? string.Empty,
-            CreatedAt = unit.CreatedAt
+            CreatedAt = unit.CreatedAt,
+            UpdatedAt = unit.UpdatedAt,
+            CoolDownUntil = unit.CoolDownUntil
         };
     }
 }

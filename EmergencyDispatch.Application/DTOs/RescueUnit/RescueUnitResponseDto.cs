@@ -17,4 +17,9 @@ public class RescueUnitResponseDto
     public string StationName { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
+
+    /// <summary>
+    /// Giờ (UTC) hết hồi sức sau nghiệm thu (BR-27); null nếu xe không ở trạng thái CoolDown
+    /// </summary>
+    public DateTime? CoolDownUntil { get; set; }
 }

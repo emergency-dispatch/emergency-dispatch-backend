@@ -2558,7 +2558,8 @@ public class DispatchService : IDispatchService
                 StationId = unit.StationId,
                 StationName = unit.Station?.Name ?? string.Empty,
                 CreatedAt = unit.CreatedAt,
-                UpdatedAt = unit.UpdatedAt
+                UpdatedAt = unit.UpdatedAt,
+                CoolDownUntil = unit.CoolDownUntil
             };
         }
 
