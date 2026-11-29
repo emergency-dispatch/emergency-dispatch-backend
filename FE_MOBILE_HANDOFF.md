@@ -2171,3 +2171,14 @@ Các lỗi có thể trả về:
 
 - Làm giống web staff: thêm nút và form "Báo sự cố hiện trường" trên màn hình chính của staff, lấy GPS bằng `expo-location`, gửi `POST /api/dispatch/field-report`, thành công thì vào `IncidentOverviewScreen` ở bước `on_scene`.
 - Thêm bản dịch cho `RescueTeam` ở những chỗ đang hiển thị `source`.
+
+## 67. Cập nhật 28/11/2026: Admin web chưa nhận cảnh báo leo thang
+
+Backend không đổi. Khi sự cố leo thang, backend gửi `ReceiveEscalationAlert` và `ReceiveIncidentUpdate` tới nhóm `admins`, và tạo Notification cho Admin. Cấp 2 gửi tới nhóm `operators`, nhóm này cũng có Admin. Doc (BR-16, BR-17) ghi Admin nhận cảnh báo ưu tiên cao. Hiện `AdminLayout` không bọc `DispatchProvider`, nên web Admin không mở kết nối hub, không phát bíp/còi và không có chuông thông báo.
+
+### Frontend (`emergency-dispatch-frontend`)
+
+- Trong `AdminLayout`: mở kết nối `/hubs/incidents`, dùng chung `incidentHubService`, không cần cả `DispatchProvider`.
+  - Nghe `ReceiveEscalationAlert`. Cấp 1 thì toast đỏ + `staffAudioService.playPriorityBeep()`. Cấp 2 thì toast + `playEmergencySiren()` trong 4 giây, giống Operator.
+  - Bấm toast thì mở chi tiết sự cố hoặc nhật ký leo thang.
+- Thêm chuông thông báo vào `AdminTopbar`, dùng `useNotifications`. Hook này phải nghe `ReceiveNotification` trên kết nối hub của Admin, vì hiện nó dựa vào hub do `DispatchProvider` mở.

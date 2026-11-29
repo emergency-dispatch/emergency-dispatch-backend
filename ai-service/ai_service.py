@@ -43,7 +43,7 @@ app.add_middleware(
 
 # Phiên bản service: notebook Kaggle và /health in ra để biết đang chạy bản nào.
 # Bản cũ không có trường này (cũng không có confidence_source) → độ tin cậy luôn 0.95 / 0.85
-SERVICE_VERSION = "2026-11-23"
+SERVICE_VERSION = "2026-11-29"
 
 # Cấu hình đường dẫn model
 BASE_MODEL_ID = "unsloth/Qwen2.5-VL-3B-Instruct-unsloth-bnb-4bit"
@@ -58,6 +58,8 @@ DEVICE = "cuda:0" if torch.cuda.is_available() else "cpu"
 API_KEY = os.environ.get("AI_SERVICE_API_KEY", "").strip()
 MAX_IMAGE_SIDE = int(os.environ.get("AI_MAX_IMAGE_SIDE", "384"))
 ALLOW_LOCAL_PATHS = os.environ.get("AI_ALLOW_LOCAL_PATHS", "1") == "1"
+#   AI_TRANSLATE         : "1" (mặc định) dịch mô tả sang ngôn ngữ còn thiếu bằng model gốc (tắt LoRA); "0" = tắt
+TRANSLATE_ENABLED = os.environ.get("AI_TRANSLATE", "1") == "1"
 
 
 def localized_message(vi: str, en: str, language) -> str:
@@ -166,6 +168,9 @@ class AnalyzeResponse(BaseModel):
     description_vi: str = ""
     description_en: str = ""
     description_en_is_fallback: bool = False
+    description_vi_is_fallback: bool = False
+    # Ngôn ngữ của mô tả được dịch thêm ("vi" / "en"), null = cả hai do model sinh hoặc không dịch được
+    description_translated: Optional[str] = None
     confidence: float
     # "logprob" = xác suất token thật (p(loại) × p(mức độ)); "heuristic" = không đo được, backend không dùng để tự điều phối
     confidence_source: str = "heuristic"
@@ -186,6 +191,7 @@ def health_check():
         "model_ready": is_model_ready,
         "service_version": SERVICE_VERSION,
         "confidence_mode": "logprob",
+        "translation": TRANSLATE_ENABLED,
     }
 
 def value_token_probability(output_text: str, token_ids, step_probs, pattern: str) -> Optional[float]:
@@ -283,6 +289,84 @@ def extract_json(text: str) -> dict:
         "description": clean_text[:200],
         "_parse": "failed"
     }
+
+# Ký tự chỉ có trong tiếng Việt (nguyên âm có dấu, đ) — dùng để nhận diện ngôn ngữ mô tả model sinh ra
+_VI_CHARS = re.compile(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", re.IGNORECASE)
+
+
+def is_vietnamese(text: str) -> bool:
+    letters = sum(ch.isalpha() for ch in text)
+    if letters == 0:
+        return False
+    return len(_VI_CHARS.findall(text)) / letters >= 0.05
+
+
+def translate_text(text: str, target: str) -> Optional[str]:
+    """
+    Dịch mô tả sang target ("vi" / "en") bằng chính Qwen2.5-VL gốc (tắt LoRA: adapter chỉ học sinh JSON phân loại,
+    model gốc dịch tốt hơn). Chỉ văn bản, greedy, giới hạn token. Lỗi / kết quả rỗng → None (service dùng câu mặc định)
+    """
+    if not TRANSLATE_ENABLED or not text.strip():
+        return None
+    instruction = (
+        "Dịch đoạn mô tả hiện trường sự cố sau sang tiếng Việt tự nhiên, chính xác, giữ nguyên sự kiện và mức độ "
+        "không chắc chắn, không thêm chi tiết mới. Chỉ trả về bản dịch, không giải thích.\n\n"
+        if target == "vi" else
+        "Translate the following incident scene description into natural, accurate English. Keep the facts and the "
+        "level of uncertainty, add no new details. Return only the translation, no explanation.\n\n"
+    )
+    messages = [{"role": "user", "content": [{"type": "text", "text": instruction + text.strip()}]}]
+    try:
+        prompt_text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+        inputs = processor(text=[prompt_text], padding=True, return_tensors="pt").to(DEVICE)
+        with torch.no_grad(), model.disable_adapter():
+            out = model.generate(
+                **inputs,
+                max_new_tokens=max(32, min(512, int(os.getenv("AI_TRANSLATE_MAX_TOKENS", "256")))),
+                do_sample=False
+            )
+        translated = processor.batch_decode(
+            [out[0][inputs.input_ids.shape[1]:]], skip_special_tokens=True, clean_up_tokenization_spaces=False
+        )[0].strip()
+    except Exception as e:
+        print(f"[AI Service] Dịch mô tả sang {target} lỗi: {e}")
+        return None
+    # Bỏ nhãn / ngoặc model hay thêm, giữ đoạn đầu
+    translated = re.sub(r"^(bản dịch|translation)\s*:\s*", "", translated, flags=re.IGNORECASE).strip().strip('"').strip()
+    translated = translated.split("\n\n")[0].strip()
+    if not translated:
+        return None
+    # Dịch sai chiều (vẫn cùng ngôn ngữ nguồn) thì coi như không dịch được
+    if (target == "vi") != is_vietnamese(translated):
+        return None
+    return translated
+
+
+def bilingual_descriptions(description: str, description_en: str, parse_failed: bool):
+    """
+    Model lúc viết description tiếng Việt, lúc viết tiếng Anh, có khi bỏ description_en. Xếp lại theo ngôn ngữ thật
+    rồi dịch phần còn thiếu. Trả về (vi, en, translated_to): vi / en có thể None nếu không có và không dịch được
+    """
+    if parse_failed:
+        # description lúc này là text thô của model, không phải mô tả: không xếp ngôn ngữ, không dịch
+        return None, None, None
+    vi = en = None
+    for text in (description, description_en):
+        text = (text or "").strip()
+        if not text:
+            continue
+        if is_vietnamese(text):
+            vi = vi or text
+        else:
+            en = en or text
+    translated_to = None
+    if vi and not en:
+        en = translate_text(vi, "en")
+        translated_to = "en" if en else None
+    elif en and not vi:
+        vi = translate_text(en, "vi")
+        translated_to = "vi" if vi else None
+    return vi, en, translated_to
 
 @app.post("/api/analyze-incident", response_model=AnalyzeResponse, dependencies=[Depends(require_api_key)])
 async def analyze_incident(
@@ -403,9 +487,16 @@ async def analyze_incident(
         tags = parsed.get("tags", [])
         if not isinstance(tags, list):
             tags = [str(tags)]
-        description = str(parsed.get("description", ""))
         raw_description_en = parsed.get("description_en")
-        description_en = raw_description_en.strip() if isinstance(raw_description_en, str) else ""
+        description_vi, description_en, description_translated = bilingual_descriptions(
+            str(parsed.get("description", "")),
+            raw_description_en if isinstance(raw_description_en, str) else "",
+            parse_status == "failed")
+        description_vi_is_fallback = not description_vi
+        if description_vi_is_fallback:
+            # Không đọc được JSON: giữ đoạn text thô như trước để Operator xem; còn lại dùng câu mặc định
+            description_vi = (str(parsed.get("description", "")) if parse_status == "failed" else "") or (
+                f"Chưa có mô tả tiếng Việt. Loại sự cố: {incident_type}; mức độ: {severity_level}. Cần Operator xem xét.")
         description_en_is_fallback = not description_en
         if description_en_is_fallback:
             description_en = f"A detailed English description is unavailable. Incident: {incident_type}; severity: {severity_level}. Operator review may be required."
@@ -433,10 +524,12 @@ async def analyze_incident(
             severity_level=severity_level,
             traffic_jam=traffic_jam,
             tags=tags,
-            description=localized_message(description, description_en, accept_language),
-            description_vi=description,
+            description=localized_message(description_vi, description_en, accept_language),
+            description_vi=description_vi,
             description_en=description_en,
             description_en_is_fallback=description_en_is_fallback,
+            description_vi_is_fallback=description_vi_is_fallback,
+            description_translated=description_translated,
             confidence=confidence,
             confidence_source=confidence_source,
             type_probability=type_probability,
