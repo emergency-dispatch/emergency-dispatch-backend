@@ -16,6 +16,7 @@ public static class AiTextLocalization
     public static AiClassificationResultDto Ensure(AiClassificationResultDto result)
     {
         result.SummaryVi ??= result.GetSummary("vi");
+        RemoveForeignScript(result);
         if (string.IsNullOrWhiteSpace(result.SummaryEn) && !string.IsNullOrWhiteSpace(result.SummaryVi))
         {
             var translated = T("en", result.SummaryVi);
@@ -35,6 +36,34 @@ public static class AiTextLocalization
                 ? translated : "AI analysis failed. Technical details are retained in the original error metadata.";
         }
         return result;
+    }
+
+    /// <summary>
+    /// Bỏ chữ Trung / chữ ngoài bảng Latin model chêm vào mô tả và tag. Mô tả gần như toàn chữ nước ngoài thì thay bằng
+    /// câu mặc định (cả 2 ngôn ngữ) để Operator xem ảnh
+    /// </summary>
+    private static void RemoveForeignScript(AiClassificationResultDto result)
+    {
+        if (AiForeignScriptFilter.HasForeignScript(result.SummaryVi))
+        {
+            result.SummaryVi = AiForeignScriptFilter.Clean(result.SummaryVi);
+            if (string.IsNullOrWhiteSpace(result.SummaryVi))
+            {
+                result.SummaryVi = $"Mô tả của AI không đúng ngôn ngữ nên đã bị bỏ. Loại sự cố: {result.IncidentType ?? "chưa xác định"}; mức độ: {result.SeverityScore}. Cần Operator xem ảnh.";
+                if (AiForeignScriptFilter.HasForeignScript(result.SummaryEn) || string.IsNullOrWhiteSpace(result.SummaryEn))
+                {
+                    result.SummaryEn = $"The AI description was in the wrong language and was discarded. Incident: {result.IncidentType ?? "unverified"}; severity: {result.SeverityScore}. Operator should review the image.";
+                    result.SummaryEnIsFallback = true;
+                }
+            }
+        }
+        if (AiForeignScriptFilter.HasForeignScript(result.SummaryEn))
+        {
+            result.SummaryEn = AiForeignScriptFilter.Clean(result.SummaryEn);
+            if (string.IsNullOrWhiteSpace(result.SummaryEn)) result.SummaryEn = null; // dịch lại / câu mặc định bên dưới
+        }
+        if (result.HazardTags.Any(AiForeignScriptFilter.HasForeignScript))
+            result.HazardTags = result.HazardTags.Where(t => !AiForeignScriptFilter.HasForeignScript(t)).ToList();
     }
 
     private static string? TranslateEvidence(string? evidence, TrafficJamStatus status)

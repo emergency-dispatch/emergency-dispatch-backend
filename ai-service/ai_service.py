@@ -13,7 +13,7 @@ from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Header, Depe
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from PIL import Image
-from transformers import Qwen2_5_VLForConditionalGeneration, AutoProcessor
+from transformers import Qwen2_5_VLForConditionalGeneration, AutoProcessor, LogitsProcessor, LogitsProcessorList
 from bitsandbytes.nn.modules import Linear4bit
 from peft import PeftModel
 import peft.tuners.lora.bnb as peft_bnb
@@ -43,7 +43,7 @@ app.add_middleware(
 
 # Phiên bản service: notebook Kaggle và /health in ra để biết đang chạy bản nào.
 # Bản cũ không có trường này (cũng không có confidence_source) → độ tin cậy luôn 0.95 / 0.85
-SERVICE_VERSION = "2026-11-29"
+SERVICE_VERSION = "2026-11-29b"
 
 # Cấu hình đường dẫn model
 BASE_MODEL_ID = "unsloth/Qwen2.5-VL-3B-Instruct-unsloth-bnb-4bit"
@@ -60,6 +60,9 @@ MAX_IMAGE_SIDE = int(os.environ.get("AI_MAX_IMAGE_SIDE", "384"))
 ALLOW_LOCAL_PATHS = os.environ.get("AI_ALLOW_LOCAL_PATHS", "1") == "1"
 #   AI_TRANSLATE         : "1" (mặc định) dịch mô tả sang ngôn ngữ còn thiếu bằng model gốc (tắt LoRA); "0" = tắt
 TRANSLATE_ENABLED = os.environ.get("AI_TRANSLATE", "1") == "1"
+#   AI_LATIN_ONLY        : "1" (mặc định) cấm model sinh chữ ngoài bảng Latin (Qwen hay chêm tiếng Trung giữa câu
+#                          tiếng Việt, VD "vụ hỏa hoạn结构性重大。"); "0" = tắt
+LATIN_ONLY_ENABLED = os.environ.get("AI_LATIN_ONLY", "1") == "1"
 
 
 def localized_message(vi: str, en: str, language) -> str:
@@ -128,6 +131,118 @@ def safe_patch_peft():
         return orig_dispatch(target, adapter_name, config, **kwargs)
     peft_bnb.dispatch_bnb_4bit = safe_dispatch_bnb_4bit
 
+
+def _byte_level_decoder() -> dict:
+    """Bảng ký tự → byte của tokenizer byte-level BPE (GPT-2, Qwen2 dùng chung)"""
+    bs = list(range(ord("!"), ord("~") + 1)) + list(range(ord("¡"), ord("¬") + 1)) + list(range(ord("®"), ord("ÿ") + 1))
+    cs = bs[:]
+    n = 0
+    for b in range(256):
+        if b not in bs:
+            bs.append(b)
+            cs.append(256 + n)
+            n += 1
+    return {chr(c): b for b, c in zip(bs, cs)}
+
+
+# Byte thứ 2 hợp lệ sau byte dẫn chỉ được phép một phần: CD 80–AF = U+0340–036F (dấu tổ hợp; CD B0+ là Hy Lạp),
+# E1 B8–BB = U+1E00–1EFF (chữ Việt có dấu: ạ ả ấ ệ ở ự...), E2 80–87 = U+2000–21FF (dấu câu, tiền tệ, ℃, mũi tên).
+# Mọi byte dẫn khác ≥ CE là chữ Hy Lạp/Kirin/Ả Rập/Ấn/Thái/Hàn/Trung/Nhật/emoji
+_OPEN_LEAD_NEXT = {0xCD: range(0x80, 0xB0), 0xE1: range(0xB8, 0xBC), 0xE2: range(0x80, 0x88)}
+
+
+def token_bytes_allowed(data: bytes) -> bool:
+    """
+    Token (dạng byte UTF-8, có thể chỉ là một phần ký tự) có thể nằm trong văn bản Việt / Anh không.
+    Cho phép ASCII, Latin-1, Latin mở rộng A/B, dấu tổ hợp, Latin mở rộng bổ sung (tiếng Việt), dấu câu chung.
+    Cấm Hy Lạp, Kirin, Ả Rập, Thái, Hàn, Trung, Nhật, dấu câu toàn khổ "。，", emoji
+    """
+    for i, b in enumerate(data):
+        if b < 0x80 or 0x80 <= b <= 0xBF:
+            continue  # ASCII hoặc byte nối (ký tự bắt đầu ở token trước — đã lọc ở đó)
+        if 0xC2 <= b <= 0xCC:
+            continue  # U+0080–033F: Latin-1, Latin mở rộng (ă đ ĩ ũ ơ ư), IPA, dấu tổ hợp
+        if b in _OPEN_LEAD_NEXT:
+            if i + 1 < len(data) and data[i + 1] not in _OPEN_LEAD_NEXT[b]:
+                return False
+            continue  # byte dẫn nằm cuối token: kiểm tra tiếp ở token sau (LatinScriptOnly)
+        return False
+    return True
+
+
+class LatinScriptOnly(LogitsProcessor):
+    """
+    Chặn token chứa chữ ngoài bảng Latin khi sinh. Qwen2.5 được huấn luyện nhiều tiếng Trung nên đôi khi chuyển
+    giữa câu sang tiếng Trung; JSON kết quả và mô tả Việt / Anh không bao giờ cần các ký tự đó.
+    Ký tự nhiều byte có thể bị tách qua 2 token: token kết thúc bằng byte dẫn E1 / E2 thì token kế tiếp bị giới hạn
+    byte đầu tiên
+    """
+
+    def __init__(self, tokenizer):
+        decoder = _byte_level_decoder()
+        added = set(tokenizer.get_added_vocab().keys())
+        size = len(tokenizer)
+        tokens = tokenizer.convert_ids_to_tokens(list(range(size)))
+        banned = [True] * size
+        open_lead = [0] * size
+        first_byte = [-1] * size
+        for token_id, token in enumerate(tokens):
+            if token is None:
+                continue
+            if token in added:
+                banned[token_id] = False  # <|im_end|>, <|endoftext|>, token thị giác...
+                continue
+            if all(ch in decoder for ch in token):
+                data = bytes(decoder[ch] for ch in token)
+            else:
+                data = token.encode("utf-8")
+            if not data:
+                continue
+            banned[token_id] = not token_bytes_allowed(data)
+            first_byte[token_id] = data[0]
+            if data[-1] in _OPEN_LEAD_NEXT:
+                open_lead[token_id] = data[-1]
+        self.size = size
+        self.banned = torch.tensor(banned, dtype=torch.bool)
+        self.open_lead = open_lead
+        # Token bắt đầu bằng byte nối không hợp lệ sau byte dẫn E1 / E2 (VD E1 + 84 80 = chữ Hàn U+1100)
+        self.bad_after = {
+            lead: torch.tensor([0x80 <= fb <= 0xBF and fb not in allowed for fb in first_byte], dtype=torch.bool)
+            for lead, allowed in _OPEN_LEAD_NEXT.items()
+        }
+        self.banned_count = int(self.banned.sum())
+        self._device_cache = {}
+
+    def _mask(self, name, tensor, scores):
+        key = (name, scores.device, scores.shape[-1])
+        cached = self._device_cache.get(key)
+        if cached is None:
+            vocab = scores.shape[-1]
+            cached = torch.ones(vocab, dtype=torch.bool)  # id ngoài tokenizer (phần đệm của lm_head): cấm
+            n = min(vocab, tensor.shape[0])
+            cached[:n] = tensor[:n]
+            cached = cached.to(scores.device)
+            self._device_cache[key] = cached
+        return cached
+
+    def __call__(self, input_ids, scores):
+        scores = scores.masked_fill(self._mask("banned", self.banned, scores), float("-inf"))
+        if input_ids.shape[-1] > 0:
+            for row in range(input_ids.shape[0]):
+                last = int(input_ids[row, -1])
+                lead = self.open_lead[last] if 0 <= last < self.size else 0
+                if lead:
+                    scores[row] = scores[row].masked_fill(self._mask(lead, self.bad_after[lead], scores), float("-inf"))
+        return scores
+
+
+latin_filter = None  # LogitsProcessorList([LatinScriptOnly]) dựng 1 lần khi nạp model
+
+
+def generation_filters():
+    return latin_filter if LATIN_ONLY_ENABLED and latin_filter is not None else None
+
+
 if sys.platform == "win32":
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -136,9 +251,13 @@ if sys.platform == "win32":
         pass
 
 def load_ai_model():
-    global model, processor, is_model_ready
+    global model, processor, is_model_ready, latin_filter
     print(f"[AI Service] Dang nap Processor tu: {LORA_ADAPTER_DIR}")
     processor = AutoProcessor.from_pretrained(LORA_ADAPTER_DIR)
+    if LATIN_ONLY_ENABLED:
+        script_filter = LatinScriptOnly(processor.tokenizer)
+        latin_filter = LogitsProcessorList([script_filter])
+        print(f"[AI Service] Chan {script_filter.banned_count}/{script_filter.size} token chu ngoai bang Latin (Trung, Han, Nhat, Thai...)")
 
     print(f"[AI Service] Dang nap Base Model: {BASE_MODEL_ID} (4-bit, Device: {DEVICE})...")
     base_model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
@@ -192,6 +311,7 @@ def health_check():
         "service_version": SERVICE_VERSION,
         "confidence_mode": "logprob",
         "translation": TRANSLATE_ENABLED,
+        "latin_only": generation_filters() is not None,
     }
 
 def value_token_probability(output_text: str, token_ids, step_probs, pattern: str) -> Optional[float]:
@@ -301,6 +421,55 @@ def is_vietnamese(text: str) -> bool:
     return len(_VI_CHARS.findall(text)) / letters >= 0.05
 
 
+# Chữ không thể có trong mô tả Việt / Anh: Hy Lạp, Kirin, Armenia → Myanmar/Hàn Jamo..., Hy Lạp mở rộng,
+# CJK (Trung, Nhật, dấu câu "。，"), Hàn, toàn khổ, emoji. Giữ U+1E00–1EFF (chữ Việt có dấu)
+_FOREIGN_SCRIPT = re.compile(
+    "[Ͱ-ϿЀ-ԯ԰-᷿ἀ-῿⺀-꓏ꥠ-꥿가-퟿"
+    "豈-﫿︰-﹏＀-￯\U00010000-\U0010ffff]")
+_FOREIGN_RUN = re.compile(_FOREIGN_SCRIPT.pattern + "+(?:[\\s\\d.,;:!?()\"'-]*" + _FOREIGN_SCRIPT.pattern + "+)*")
+_SENTENCE_END_CJK = re.compile("[。！？．]")
+
+
+def has_foreign_script(text: str) -> bool:
+    return bool(text) and _FOREIGN_SCRIPT.search(text) is not None
+
+
+def detect_language(text: str) -> str:
+    """'vi' / 'en' / 'other' (có chữ ngoài bảng Latin, VD câu Việt bị chêm tiếng Trung)"""
+    if has_foreign_script(text):
+        return "other"
+    return "vi" if is_vietnamese(text) else "en"
+
+
+def strip_foreign_script(text: str) -> Optional[str]:
+    """
+    Bỏ các đoạn chữ ngoài bảng Latin model chêm vào câu (lớp phòng vệ sau LatinScriptOnly; cũng dùng cho kết quả cũ):
+      "…cho thấy một vụ hỏa hoạn结构性重大。火灾正在吞噬多个楼层。" → "…cho thấy một vụ hỏa hoạn."
+    Phần còn lại quá ít (đa số là chữ nước ngoài) → None
+    """
+    if not text:
+        return None
+    if not has_foreign_script(text):
+        return text.strip() or None
+    kept_letters = sum(ch.isalpha() for ch in _FOREIGN_SCRIPT.sub("", text))
+    foreign_letters = len(_FOREIGN_SCRIPT.findall(text))
+
+    def replace(match):
+        return ". " if _SENTENCE_END_CJK.search(match.group(0)) else " "
+
+    cleaned = _FOREIGN_RUN.sub(replace, text)
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    cleaned = re.sub(r"\s+([.,;:!?])", r"\1", cleaned)
+    cleaned = re.sub(r"([.,;:!?])(?:\s*[.,;:!?])+", r"\1", cleaned).strip(" ,;:")
+    # Chữ đầu câu sau dấu chấm vừa thêm
+    cleaned = re.sub(r"([.!?]\s+)(\w)", lambda m: m.group(1) + m.group(2).upper(), cleaned)
+    if len(cleaned.split()) < 4 or kept_letters < foreign_letters:
+        return None
+    if cleaned[-1] not in ".!?":
+        cleaned += "."
+    return cleaned
+
+
 def translate_text(text: str, target: str) -> Optional[str]:
     """
     Dịch mô tả sang target ("vi" / "en") bằng chính Qwen2.5-VL gốc (tắt LoRA: adapter chỉ học sinh JSON phân loại,
@@ -315,7 +484,16 @@ def translate_text(text: str, target: str) -> Optional[str]:
         "Translate the following incident scene description into natural, accurate English. Keep the facts and the "
         "level of uncertainty, add no new details. Return only the translation, no explanation.\n\n"
     )
-    messages = [{"role": "user", "content": [{"type": "text", "text": instruction + text.strip()}]}]
+    # System prompt mặc định của Qwen ("You are a helpful assistant") hay kéo câu trả lời sang tiếng Trung
+    system = (
+        "Bạn là biên dịch viên Anh–Việt. Chỉ viết bằng tiếng Việt (chữ Latin có dấu), tuyệt đối không dùng tiếng Trung."
+        if target == "vi" else
+        "You are an English–Vietnamese translator. Write only in English, never in Chinese or Vietnamese."
+    )
+    messages = [
+        {"role": "system", "content": [{"type": "text", "text": system}]},
+        {"role": "user", "content": [{"type": "text", "text": instruction + text.strip()}]},
+    ]
     try:
         prompt_text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
         inputs = processor(text=[prompt_text], padding=True, return_tensors="pt").to(DEVICE)
@@ -323,7 +501,8 @@ def translate_text(text: str, target: str) -> Optional[str]:
             out = model.generate(
                 **inputs,
                 max_new_tokens=max(32, min(512, int(os.getenv("AI_TRANSLATE_MAX_TOKENS", "256")))),
-                do_sample=False
+                do_sample=False,
+                logits_processor=generation_filters()
             )
         translated = processor.batch_decode(
             [out[0][inputs.input_ids.shape[1]:]], skip_special_tokens=True, clean_up_tokenization_spaces=False
@@ -336,8 +515,9 @@ def translate_text(text: str, target: str) -> Optional[str]:
     translated = translated.split("\n\n")[0].strip()
     if not translated:
         return None
-    # Dịch sai chiều (vẫn cùng ngôn ngữ nguồn) thì coi như không dịch được
-    if (target == "vi") != is_vietnamese(translated):
+    # Dịch sai chiều (vẫn cùng ngôn ngữ nguồn) hoặc ra tiếng khác (Trung...) thì coi như không dịch được
+    if detect_language(translated) != target:
+        print(f"[AI Service] Bỏ bản dịch sai ngôn ngữ (cần {target}): {translated[:120]!r}")
         return None
     return translated
 
@@ -351,10 +531,18 @@ def bilingual_descriptions(description: str, description_en: str, parse_failed: 
         # description lúc này là text thô của model, không phải mô tả: không xếp ngôn ngữ, không dịch
         return None, None, None
     vi = en = None
+    foreign = None  # mô tả gần như toàn chữ nước ngoài (không lọc được) — chỉ dùng làm nguồn dịch
     for text in (description, description_en):
         text = (text or "").strip()
         if not text:
             continue
+        if has_foreign_script(text):
+            cleaned = strip_foreign_script(text)
+            print(f"[AI Service] Mô tả có chữ ngoài bảng Latin: {text[:160]!r} → {cleaned!r}")
+            if cleaned is None:
+                foreign = foreign or text
+                continue
+            text = cleaned
         if is_vietnamese(text):
             vi = vi or text
         else:
@@ -366,6 +554,10 @@ def bilingual_descriptions(description: str, description_en: str, parse_failed: 
     elif en and not vi:
         vi = translate_text(en, "vi")
         translated_to = "vi" if vi else None
+    elif foreign:
+        vi = translate_text(foreign, "vi")
+        en = translate_text(foreign, "en")
+        translated_to = ("both" if vi and en else "vi" if vi else "en") if (vi or en) else None
     return vi, en, translated_to
 
 @app.post("/api/analyze-incident", response_model=AnalyzeResponse, dependencies=[Depends(require_api_key)])
@@ -448,6 +640,9 @@ async def analyze_incident(
                 # 512: câu trả lời có cả description tiếng Việt và description_en (đôi khi trong 2 object JSON)
                 max_new_tokens=max(64, min(1024, int(os.getenv("AI_MAX_NEW_TOKENS", "512")))),
                 do_sample=False,
+                # Cấm token chữ ngoài bảng Latin. scores trả về là xác suất sau khi cấm (chuẩn hóa lại trên các token
+                # còn được phép) — token "fire"/"accident"/số mức độ vốn là ASCII nên gần như không đổi
+                logits_processor=generation_filters(),
                 output_scores=True,
                 return_dict_in_generate=True
             )
@@ -487,6 +682,8 @@ async def analyze_incident(
         tags = parsed.get("tags", [])
         if not isinstance(tags, list):
             tags = [str(tags)]
+        # Tag là từ khóa tiếng Anh: bỏ tag có chữ ngoài bảng Latin
+        tags = [str(t) for t in tags if str(t).strip() and not has_foreign_script(str(t))]
         raw_description_en = parsed.get("description_en")
         description_vi, description_en, description_translated = bilingual_descriptions(
             str(parsed.get("description", "")),
@@ -495,7 +692,8 @@ async def analyze_incident(
         description_vi_is_fallback = not description_vi
         if description_vi_is_fallback:
             # Không đọc được JSON: giữ đoạn text thô như trước để Operator xem; còn lại dùng câu mặc định
-            description_vi = (str(parsed.get("description", "")) if parse_status == "failed" else "") or (
+            raw_text = _FOREIGN_RUN.sub(" ", str(parsed.get("description", ""))).strip() if parse_status == "failed" else ""
+            description_vi = raw_text or (
                 f"Chưa có mô tả tiếng Việt. Loại sự cố: {incident_type}; mức độ: {severity_level}. Cần Operator xem xét.")
         description_en_is_fallback = not description_en
         if description_en_is_fallback:
