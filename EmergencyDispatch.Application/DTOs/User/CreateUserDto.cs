@@ -14,7 +14,7 @@ public class CreateUserDto
     public string Email { get; set; } = string.Empty;
 
     [Required(ErrorMessage = "Mật khẩu là bắt buộc")]
-    [MinLength(6, ErrorMessage = "Mật khẩu tối thiểu 6 ký tự")]
+    [MinLength(8, ErrorMessage = "Mật khẩu tối thiểu 8 ký tự")]
     public string Password { get; set; } = string.Empty;
 
     [Phone(ErrorMessage = "Số điện thoại không hợp lệ")]

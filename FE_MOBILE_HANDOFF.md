@@ -2182,3 +2182,17 @@ Backend không đổi. Khi sự cố leo thang, backend gửi `ReceiveEscalation
   - Nghe `ReceiveEscalationAlert`. Cấp 1 thì toast đỏ + `staffAudioService.playPriorityBeep()`. Cấp 2 thì toast + `playEmergencySiren()` trong 4 giây, giống Operator.
   - Bấm toast thì mở chi tiết sự cố hoặc nhật ký leo thang.
 - Thêm chuông thông báo vào `AdminTopbar`, dùng `useNotifications`. Hook này phải nghe `ReceiveNotification` trên kết nối hub của Admin, vì hiện nó dựa vào hub do `DispatchProvider` mở.
+
+## Mật khẩu tối thiểu 8 ký tự (backend đổi 04/12/2026)
+
+Backend đã nâng mức tối thiểu từ 6 lên 8 ký tự cho đăng ký (`POST /api/auth/register`), đổi mật khẩu, đặt lại mật khẩu và Admin tạo tài khoản. Mật khẩu ngắn hơn bị trả 400 với thông báo "Mật khẩu tối thiểu 8 ký tự" / "Password must be at least 8 characters". Đăng nhập không đổi: tài khoản cũ có mật khẩu 6–7 ký tự vẫn đăng nhập được.
+
+Web:
+- `src/pages/auth/RegisterPage.tsx`: dòng 42 `password.length < 6` → `< 8`; dòng 229 `minLength={6}` → `minLength={8}`; sửa chuỗi i18n báo lỗi tương ứng thành 8 ký tự.
+- `src/components/profile/UserProfileModal.tsx`: dòng 293 `newPassword.length < 6` → `< 8`; dòng 937 `minLength={6}` → `minLength={8}`; sửa chuỗi i18n.
+- Form Admin tạo tài khoản và form đặt lại mật khẩu (nếu có kiểm tra độ dài): đổi sang 8.
+
+Mobile:
+- `RegisterScreen.tsx` đã kiểm tra `< 8`, giữ nguyên.
+- `LoginScreen.tsx` dòng 180 `password.length < 6`: nên bỏ kiểm tra độ dài ở màn đăng nhập (hoặc giữ 6) để tài khoản cũ vẫn đăng nhập được; không đổi lên 8.
+- Màn đổi mật khẩu / quên mật khẩu (nếu có kiểm tra độ dài): đổi sang 8.

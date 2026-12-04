@@ -12,7 +12,7 @@ public class ResetPasswordDto
     public string Token { get; set; } = string.Empty;
 
     [Required(ErrorMessage = "Mật khẩu mới là bắt buộc")]
-    [MinLength(6, ErrorMessage = "Mật khẩu mới tối thiểu 6 ký tự")]
+    [MinLength(8, ErrorMessage = "Mật khẩu mới tối thiểu 8 ký tự")]
     public string NewPassword { get; set; } = string.Empty;
 
     [Compare("NewPassword", ErrorMessage = "Mật khẩu xác nhận không khớp")]
