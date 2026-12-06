@@ -137,7 +137,7 @@ public static class DbInitializer
                 FullName = "Administrator",
                 Email = adminEmail,
                 PhoneNumber = "0987654321",
-                PasswordHash = BCrypt.Net.BCrypt.HashPassword("123123"),
+                PasswordHash = BCrypt.Net.BCrypt.HashPassword("12345678"),
                 Role = UserRole.Admin,
                 Status = UserStatus.Active,
                 IsEmailVerified = true,

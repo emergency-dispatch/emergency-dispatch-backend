@@ -111,7 +111,7 @@ Chi tiết toàn bộ tài liệu tích hợp API cho đội ngũ Frontend & Mob
 
 * **Swagger UI**: `http://localhost:5000/swagger`
 * **Cơ sở dữ liệu**: Neon PostgreSQL Cloud. Khi khởi động, backend tự chạy migration (kèm danh mục loại xe / loại sự cố mặc định) và **không seed dữ liệu mẫu** (trạm, xe, tài khoản demo).
-* **Tài khoản đăng nhập đầu tiên**: backend chỉ tự tạo `admin@gmail.com` / `123123` (Admin) nếu chưa có. Trạm, xe, tổ và các tài khoản khác tạo qua giao diện Admin. Nên đổi mật khẩu tài khoản này sau khi deploy.
+* **Tài khoản đăng nhập đầu tiên**: backend chỉ tự tạo `admin@gmail.com` / `12345678` (Admin) nếu chưa có. Trạm, xe, tổ và các tài khoản khác tạo qua giao diện Admin. Nên đổi mật khẩu tài khoản này sau khi deploy.
 
 ## License
 Đồ án SEP490 — FPT University.

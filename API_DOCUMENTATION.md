@@ -59,10 +59,10 @@ Backend không seed dữ liệu mẫu. Khi khởi động, nếu DB chưa có th
 
 | Vai trò (Role) | Email | Mật khẩu | Ghi chú |
 |---|---|---|---|
-| **Admin** | `admin@gmail.com` | `123123` | Tự tạo khi chưa có; không bị đặt lại mật khẩu nếu đã tồn tại. Nên đổi mật khẩu sau khi deploy |
+| **Admin** | `admin@gmail.com` | `12345678` | Tự tạo khi chưa có; không bị đặt lại mật khẩu nếu đã tồn tại. Nên đổi mật khẩu sau khi deploy |
 
 ---|---|---|---|
-| **Admin (Mới)** | `admin@gmail.com` | `123123` | Quản trị viên hệ thống (Đã cấu hình & kích hoạt) |
+| **Admin (Mới)** | `admin@gmail.com` | `12345678` | Quản trị viên hệ thống (Đã cấu hình & kích hoạt) |
 | **Admin** | `admin@emergencydispatch.com` | `Admin@123456` | Quản trị viên hệ thống, quản lý tài khoản/trạm |
 | **Operator** | `operator@emergencydispatch.com` | `Operator@123456` | Điều phối viên (Xem hàng đợi, duyệt gợi ý AI) |
 | **RescueStaff**| `staff@emergencydispatch.com` | `Staff@123456` | Đội cứu hộ (Nhận nhiệm vụ, cập nhật trạng thái) |
