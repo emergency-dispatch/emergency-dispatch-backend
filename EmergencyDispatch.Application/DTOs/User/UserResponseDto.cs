@@ -18,6 +18,7 @@ public class UserResponseDto
     // Thông tin nhân thân
     public DateTime? DateOfBirth { get; set; }
     public Gender? Gender { get; set; }
+    /// <summary>CCCD: chỉ trả cho Admin hoặc chính chủ; vai trò khác nhận null (TC_F5_SEC_17)</summary>
     public string? CitizenIdNumber { get; set; }
     public string? Address { get; set; }
 

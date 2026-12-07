@@ -67,7 +67,7 @@ public class UserService : IUserService
             EnsureOwnStation(user.StationId);
         }
 
-        return MapToUserResponseDto(user);
+        return ToResponseDto(user);
     }
 
     public async Task<UserResponseDto> GetProfileAsync(Guid userId)
@@ -75,7 +75,7 @@ public class UserService : IUserService
         var user = await _userRepository.GetByIdWithDetailsAsync(userId)
             ?? throw new KeyNotFoundException("Không tìm thấy thông tin tài khoản.");
 
-        return MapToUserResponseDto(user);
+        return ToResponseDto(user, isOwner: true);
     }
 
     public async Task<UserResponseDto> UpdateProfileAsync(Guid userId, UpdateProfileDto dto)
@@ -115,7 +115,7 @@ public class UserService : IUserService
         user.UpdatedAt = DateTime.UtcNow;
 
         await _userRepository.UpdateAsync(user);
-        return MapToUserResponseDto(user);
+        return ToResponseDto(user, isOwner: true);
     }
 
     public async Task<PaginatedResultDto<UserResponseDto>> GetAllAsync(
@@ -126,7 +126,7 @@ public class UserService : IUserService
         UserStatus? status)
     {
         var (users, totalCount) = await _userRepository.GetUsersPagedAsync(pageIndex, pageSize, search, role, status, _currentUser.FilterStationId());
-        var dtos = users.Select(MapToUserResponseDto);
+        var dtos = users.Select(u => ToResponseDto(u));
 
         return new PaginatedResultDto<UserResponseDto>(dtos, totalCount, pageIndex, pageSize);
     }
@@ -198,7 +198,7 @@ public class UserService : IUserService
         }
         await _auditService.LogAsync(SystemAuditAction.Created, AuditEntityTypes.User, user.Id, user.Email,
             $"Tạo tài khoản {user.Role} {user.FullName} ({user.Email})", newValue: AdminSnapshot(user));
-        return MapToUserResponseDto(user);
+        return ToResponseDto(user);
     }
 
     public async Task<UserResponseDto> UpdateUserAsync(Guid id, UpdateUserDto dto, UserRole actorRole)
@@ -267,7 +267,7 @@ public class UserService : IUserService
         {
             await _sessionInvalidator.InvalidateAsync(user.Id, "Thông tin phân quyền của tài khoản vừa thay đổi. Vui lòng đăng nhập lại.");
         }
-        return MapToUserResponseDto(user);
+        return ToResponseDto(user);
     }
 
     public async Task<UserResponseDto> LockUserAsync(Guid id, string reason, Guid actorUserId, UserRole actorRole)
@@ -303,7 +303,7 @@ public class UserService : IUserService
         await _auditService.LogAsync(SystemAuditAction.Locked, AuditEntityTypes.User, user.Id, user.Email,
             $"Khóa tài khoản {user.FullName} ({user.Email}). Lý do: {user.LockReason}",
             new { status = UserStatus.Active }, AdminSnapshot(user));
-        return MapToUserResponseDto(user);
+        return ToResponseDto(user);
     }
 
     public async Task<UserResponseDto> UnlockUserAsync(Guid id, UserRole actorRole)
@@ -327,7 +327,7 @@ public class UserService : IUserService
         await _sessionInvalidator.InvalidateAsync(user.Id, "unlocked");
         await _auditService.LogAsync(SystemAuditAction.Unlocked, AuditEntityTypes.User, user.Id, user.Email,
             $"Mở khóa tài khoản {user.FullName} ({user.Email})", before, AdminSnapshot(user));
-        return MapToUserResponseDto(user);
+        return ToResponseDto(user);
     }
 
     public async Task<bool> DeleteUserAsync(Guid id)
@@ -473,7 +473,7 @@ public class UserService : IUserService
         {
             await _sessionInvalidator.InvalidateAsync(user.Id, "Bạn vừa được chuyển trạm. Vui lòng đăng nhập lại.");
         }
-        return MapToUserResponseDto(result);
+        return ToResponseDto(result);
     }
 
     public async Task<IReadOnlyList<TeamMemberSummaryDto>> GetStaffByStationAsync(Guid stationId)
@@ -652,6 +652,20 @@ public class UserService : IUserService
         if (actorRole == UserRole.Operator && targetRole == UserRole.RescueStaff) return;
 
         throw new UnauthorizedAccessException("Điều phối viên chỉ được quản lý tài khoản nhân viên cứu hộ (RescueStaff).");
+    }
+
+    /// <summary>
+    /// TC_F5_SEC_17 (NĐ 13/2023): CCCD chỉ trả cho Admin hoặc chính chủ tài khoản;
+    /// Operator / RescueStaff xem tài khoản người khác thì không thấy CCCD.
+    /// </summary>
+    private UserResponseDto ToResponseDto(User user, bool isOwner = false)
+    {
+        var dto = MapToUserResponseDto(user);
+        var canSeeCitizenId = isOwner
+            || _currentUser.Role == UserRole.Admin
+            || (_currentUser.UserId.HasValue && _currentUser.UserId == user.Id);
+        if (!canSeeCitizenId) dto.CitizenIdNumber = null;
+        return dto;
     }
 
     private static UserResponseDto MapToUserResponseDto(User user) => new()

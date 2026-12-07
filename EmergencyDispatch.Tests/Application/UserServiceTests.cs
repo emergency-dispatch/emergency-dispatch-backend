@@ -261,7 +261,8 @@ public class UserServiceTests
         Assert.False(await _svc.UpdateFcmTokenAsync(Guid.NewGuid(), "x"));
     }
 
-    [Fact(Skip = "Known gap (TC_F5_SEC_17): UserResponseDto always includes CitizenIdNumber, so Operators see staff national IDs in GET /api/users.")]
+    // -------- TC_F5_SEC_17: CCCD chỉ Admin / chính chủ thấy --------
+    [Fact]
     public async Task GetAll_AsOperator_HidesCitizenIdNumber()
     {
         AsOperatorOf(_stationA);
@@ -271,5 +272,41 @@ public class UserServiceTests
         var page = await _svc.GetAllAsync(1, 20, null, null, null);
 
         Assert.All(page.Items, x => Assert.True(string.IsNullOrEmpty(x.CitizenIdNumber)));
+    }
+
+    [Fact]
+    public async Task GetAll_AsAdmin_ShowsCitizenIdNumber()
+    {
+        var staff = new User { Role = UserRole.RescueStaff, StationId = _stationA.Id, CitizenIdNumber = "079000000111" };
+        _users.Setup(u => u.GetUsersPagedAsync(1, 20, null, null, null, null)).ReturnsAsync((new List<User> { staff }, 1));
+
+        var page = await _svc.GetAllAsync(1, 20, null, null, null);
+
+        Assert.Equal("079000000111", Assert.Single(page.Items).CitizenIdNumber);
+    }
+
+    [Fact]
+    public async Task GetById_AsOperator_HidesCitizenIdNumber_OfOtherUser()
+    {
+        AsOperatorOf(_stationA);
+        var staff = Existing(UserRole.RescueStaff, _stationA.Id);
+        staff.CitizenIdNumber = "079000000111";
+
+        var dto = await _svc.GetByIdAsync(staff.Id);
+
+        Assert.Null(dto.CitizenIdNumber);
+    }
+
+    [Fact]
+    public async Task GetProfile_AsOwner_ShowsOwnCitizenIdNumber()
+    {
+        var staff = Existing(UserRole.RescueStaff, _stationA.Id);
+        staff.CitizenIdNumber = "079000000111";
+        _me.SetupGet(m => m.Role).Returns(UserRole.RescueStaff);
+        _me.SetupGet(m => m.UserId).Returns(staff.Id);
+
+        var dto = await _svc.GetProfileAsync(staff.Id);
+
+        Assert.Equal("079000000111", dto.CitizenIdNumber);
     }
 }
