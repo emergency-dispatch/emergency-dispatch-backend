@@ -27,6 +27,7 @@ public class AuthService : IAuthService
     // Mục đích OTP cho bộ đếm nhập sai
     private const string VerifyEmailPurpose = "verify-email";
     private const string ResetPasswordPurpose = "reset-password";
+    private const string EmailNotVerifiedMessage = "Email chưa được xác thực. Vui lòng nhập mã OTP đã gửi tới email để kích hoạt tài khoản.";
     private const string OtpInvalidatedMessage = "Mã xác thực đã bị vô hiệu do nhập sai quá nhiều lần. Vui lòng yêu cầu mã mới.";
 
     public AuthService(
@@ -74,15 +75,9 @@ public class AuthService : IAuthService
         // Gửi email xác thực tài khoản kèm mã OTP
         await _emailService.SendVerificationEmailAsync(user.Email, user.FullName, otp);
 
-        var accessToken = _tokenService.GenerateAccessToken(user);
-        var refreshToken = _tokenService.GenerateRefreshToken(user.Id);
-        await _refreshTokenRepository.AddAsync(refreshToken);
-
+        // Chưa cấp token: phải nhập OTP (verify-email) rồi đăng nhập mới dùng được tài khoản
         return new AuthResponseDto
         {
-            AccessToken = accessToken,
-            RefreshToken = refreshToken.Token,
-            ExpiresAt = refreshToken.ExpiresAt,
             User = MapToUserDto(user)
         };
     }
@@ -269,6 +264,12 @@ public class AuthService : IAuthService
         if (user.Status == UserStatus.Inactive)
         {
             throw new UnauthorizedAccessException("Tài khoản chưa được kích hoạt.");
+        }
+
+        // Người dân tự đăng ký phải xác thực email bằng OTP trước khi đăng nhập (tài khoản nhân viên do Admin tạo không áp dụng)
+        if (user.Role == UserRole.Citizen && !user.IsEmailVerified)
+        {
+            throw new UnauthorizedAccessException(EmailNotVerifiedMessage);
         }
 
         await RememberUiLanguageAsync(user);

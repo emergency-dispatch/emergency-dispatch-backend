@@ -2196,3 +2196,22 @@ Mobile:
 - `RegisterScreen.tsx` đã kiểm tra `< 8`, giữ nguyên.
 - `LoginScreen.tsx` dòng 180 `password.length < 6`: nên bỏ kiểm tra độ dài ở màn đăng nhập (hoặc giữ 6) để tài khoản cũ vẫn đăng nhập được; không đổi lên 8.
 - Màn đổi mật khẩu / quên mật khẩu (nếu có kiểm tra độ dài): đổi sang 8.
+
+---
+
+## Bắt buộc xác thực OTP email trước khi đăng nhập (backend đổi 10/12/2026)
+
+Backend:
+- `POST /api/auth/register` không còn trả token: `accessToken` và `refreshToken` là chuỗi rỗng, chỉ có `user` (với `isEmailVerified = false`). Mã OTP vẫn gửi qua email như cũ.
+- `POST /api/auth/login`: tài khoản Citizen chưa xác thực email trả 401 với message
+  - VI: `Email chưa được xác thực. Vui lòng nhập mã OTP đã gửi tới email để kích hoạt tài khoản.`
+  - EN: `Email not verified. Please verify your account with the OTP sent to your email.`
+- Tài khoản nhân viên do Admin tạo và tài khoản đăng nhập Google không bị ảnh hưởng.
+
+Web:
+- `AuthContext.register` đã có `if (res.data.accessToken)` nên không lưu session rỗng, không cần sửa.
+- `LoginPage.tsx` (khoảng dòng 79) đã mở `VerifyEmailModal` khi message chứa "xác thực"/"verify", khớp với message mới. Nên kiểm tra modal có nút "Gửi lại mã" (`/auth/resend-verification`) vì mã cũ có thể đã hết hạn 15 phút.
+
+Mobile:
+- `RegisterScreen.tsx` đã chuyển sang `OtpVerification` sau khi đăng ký, không cần sửa.
+- `LoginScreen.tsx` (khối `catch` của đăng nhập email, khoảng dòng 142): khi message chứa "xác thực" hoặc "verify", điều hướng sang `OtpVerification` với `{ emailOrPhone: email, flow: 'register' }` và gọi `/auth/resend-verification` để gửi mã mới; hiện tại chỉ hiện lỗi.

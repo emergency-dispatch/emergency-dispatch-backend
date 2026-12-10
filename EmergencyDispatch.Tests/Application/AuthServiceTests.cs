@@ -37,6 +37,8 @@ public class AuthServiceTests
         return u;
     }
 
+    private User VerifiedUser(Action<User>? tweak = null) => ExistingUser(u => { u.IsEmailVerified = true; tweak?.Invoke(u); });
+
     // ---------------- Register ----------------
     [Fact]
     public async Task Register_DuplicateEmail_Throws()
@@ -48,7 +50,7 @@ public class AuthServiceTests
     }
 
     [Fact]
-    public async Task Register_CreatesUnverifiedCitizen_SendsSixDigitOtp_AndReturnsTokens()
+    public async Task Register_CreatesUnverifiedCitizen_SendsSixDigitOtp_WithoutTokens()
     {
         User? saved = null;
         _users.Setup(r => r.AddAsync(It.IsAny<User>())).Callback<User>(u => saved = u).ReturnsAsync((User u) => u);
@@ -64,8 +66,10 @@ public class AuthServiceTests
         Assert.InRange((saved.EmailVerificationTokenExpiry!.Value - DateTime.UtcNow).TotalMinutes, 14.9, 15.1);
         Assert.True(BCrypt.Net.BCrypt.Verify(Pw, saved.PasswordHash));
         _email.Verify(e => e.SendVerificationEmailAsync("new@test.local", "An", saved.EmailVerificationToken!, It.IsAny<CancellationToken>()), Times.Once);
-        _tokens.Verify(t => t.AddAsync(It.IsAny<RefreshToken>()), Times.Once);
-        Assert.Equal("access", res.AccessToken);
+        _tokens.Verify(t => t.AddAsync(It.IsAny<RefreshToken>()), Times.Never);
+        Assert.Equal(string.Empty, res.AccessToken);
+        Assert.Equal(string.Empty, res.RefreshToken);
+        Assert.False(res.User.IsEmailVerified);
     }
 
     // ---------------- Verify email ----------------
@@ -229,7 +233,7 @@ public class AuthServiceTests
     [Fact]
     public async Task Login_ValidCredentials_ReturnsTokensAndResetsFailureCounter()
     {
-        var u = ExistingUser(x => x.FailedLoginCount = 3);
+        var u = VerifiedUser(x => x.FailedLoginCount = 3);
 
         var res = await _svc.LoginAsync(new LoginRequestDto { Email = " A@Test.Local ", Password = Pw });
 
@@ -241,7 +245,7 @@ public class AuthServiceTests
     [Fact]
     public async Task Login_WrongPassword_IncrementsCounter()
     {
-        var u = ExistingUser();
+        var u = VerifiedUser();
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _svc.LoginAsync(new LoginRequestDto { Email = "a@test.local", Password = "wrong" }));
 
@@ -252,7 +256,7 @@ public class AuthServiceTests
     [Fact]
     public async Task Login_FifthWrongPassword_LocksFor15Minutes()
     {
-        var u = ExistingUser(x => x.FailedLoginCount = 4);
+        var u = VerifiedUser(x => x.FailedLoginCount = 4);
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _svc.LoginAsync(new LoginRequestDto { Email = "a@test.local", Password = "wrong" }));
 
@@ -264,7 +268,7 @@ public class AuthServiceTests
     [Fact]
     public async Task Login_WhileLockedOut_RejectsEvenCorrectPassword()
     {
-        ExistingUser(x => x.LockoutEndUtc = DateTime.UtcNow.AddMinutes(10));
+        VerifiedUser(x => x.LockoutEndUtc = DateTime.UtcNow.AddMinutes(10));
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _svc.LoginAsync(new LoginRequestDto { Email = "a@test.local", Password = Pw }));
         _tokenSvc.Verify(t => t.GenerateAccessToken(It.IsAny<User>()), Times.Never);
@@ -273,7 +277,7 @@ public class AuthServiceTests
     [Fact]
     public async Task Login_ExpiredLockout_AllowsLoginAndClearsLock()
     {
-        var u = ExistingUser(x => x.LockoutEndUtc = DateTime.UtcNow.AddMinutes(-1));
+        var u = VerifiedUser(x => x.LockoutEndUtc = DateTime.UtcNow.AddMinutes(-1));
 
         await _svc.LoginAsync(new LoginRequestDto { Email = "a@test.local", Password = Pw });
 
@@ -285,7 +289,7 @@ public class AuthServiceTests
     [InlineData(UserStatus.Inactive)]
     public async Task Login_SuspendedOrInactive_Throws(UserStatus status)
     {
-        ExistingUser(x => { x.Status = status; x.LockReason = "spam"; });
+        VerifiedUser(x => { x.Status = status; x.LockReason = "spam"; });
 
         var ex = await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _svc.LoginAsync(new LoginRequestDto { Email = "a@test.local", Password = Pw }));
         if (status == UserStatus.Suspended)
@@ -297,9 +301,30 @@ public class AuthServiceTests
     [Fact]
     public async Task Login_GoogleOnlyAccountWithoutPassword_Throws()
     {
-        ExistingUser(x => x.PasswordHash = null);
+        VerifiedUser(x => x.PasswordHash = null);
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _svc.LoginAsync(new LoginRequestDto { Email = "a@test.local", Password = Pw }));
+    }
+
+    [Fact]
+    public async Task Login_UnverifiedCitizen_RejectedWithoutTokens()
+    {
+        ExistingUser();
+
+        var ex = await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _svc.LoginAsync(new LoginRequestDto { Email = "a@test.local", Password = Pw }));
+
+        Assert.Contains("xác thực", ex.Message);
+        _tokens.Verify(t => t.AddAsync(It.IsAny<RefreshToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Login_UnverifiedStaffCreatedByAdmin_StillAllowed()
+    {
+        ExistingUser(x => x.Role = UserRole.RescueStaff);
+
+        var res = await _svc.LoginAsync(new LoginRequestDto { Email = "a@test.local", Password = Pw });
+
+        Assert.Equal("access", res.AccessToken);
     }
 
     // ---------------- Refresh / revoke / change password ----------------

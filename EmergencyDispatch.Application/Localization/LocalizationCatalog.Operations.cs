@@ -30,6 +30,7 @@ public static partial class LocalizationCatalog
         { "Tài khoản của bạn đã bị khóa. Vui lòng liên hệ quản trị viên.", "Your account has been locked. Please contact an administrator." },
         { "Tài khoản của bạn đã bị khóa. Lý do: {0}", "Your account has been locked. Reason: {0}" },
         { "Tài khoản chưa được kích hoạt.", "The account has not been activated." },
+        { "Email chưa được xác thực. Vui lòng nhập mã OTP đã gửi tới email để kích hoạt tài khoản.", "Email not verified. Please verify your account with the OTP sent to your email." },
         { "Người dùng không còn hoạt động.", "The user is no longer active." },
         { "Tài khoản tạm thời bị khóa do đăng nhập sai {0} lần liên tiếp. Vui lòng thử lại sau {1} phút hoặc đặt lại mật khẩu.", "Account temporarily locked after {0} consecutive failed sign-ins. Please try again in {1} minutes or reset your password." },
         { "Tài khoản tạm thời bị khóa {0:F0} phút do đăng nhập sai {1} lần liên tiếp.", "Account temporarily locked for {0:F0} minutes after {1} consecutive failed sign-ins." },
