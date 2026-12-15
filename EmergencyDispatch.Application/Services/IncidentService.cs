@@ -2018,7 +2018,13 @@ public class IncidentService : IIncidentService
             }
         }
 
-        if (aiDto != null) AiTextLocalization.Restore(aiDto);
+        if (aiDto != null)
+        {
+            AiTextLocalization.Restore(aiDto);
+            // Existing JSON columns preserve full scores: RawResponse (YOLO) and EnsembleVotesJson (CNN).
+            var distributions = AiProbabilityDistribution.Collect(aiDto.RawResponse, aiDto.EnsembleVotes);
+            if (distributions.Count > 0) aiDto.ModelProbabilities = distributions;
+        }
 
         // Map hồ sơ y tế chuyên sâu & người liên hệ khẩn cấp nếu sự cố gắn với tài khoản người dùng
         IncidentReporterMedicalDto? medicalProfile = null;

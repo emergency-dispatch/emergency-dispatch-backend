@@ -106,6 +106,15 @@ public class OnnxCnnTriageTests
             Assert.Equal(expected.GetProperty(key)[0].GetString(), label);
             Assert.InRange(Math.Abs(expected.GetProperty(key)[1].GetDouble() - vote.Confidence!.Value), 0, 0.01);
             Assert.Equal("softmax", vote.ConfidenceSource);
+            Assert.NotNull(vote.AllProbabilities);
+            Assert.Equal(7, vote.AllProbabilities.Count);
+            Assert.InRange(vote.AllProbabilities.Values.Sum(), 0.999, 1.001);
+            Assert.Equal(vote.Confidence!.Value, vote.AllProbabilities[label], 6);
+            Assert.NotNull(vote.IncidentTypeProbabilities);
+            Assert.Equal(3, vote.IncidentTypeProbabilities.Count);
+            Assert.Equal(vote.AllProbabilities["none"], vote.IncidentTypeProbabilities["none"], 6);
+            Assert.Equal(vote.AllProbabilities.Where(p => p.Key.StartsWith("fire_")).Sum(p => p.Value),
+                vote.IncidentTypeProbabilities["fire"], 6);
         }
     }
 

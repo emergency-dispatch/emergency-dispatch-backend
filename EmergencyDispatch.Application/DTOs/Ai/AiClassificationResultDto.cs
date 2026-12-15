@@ -141,6 +141,9 @@ public class AiClassificationResultDto
     /// </summary>
     public List<AiModelVoteDto>? EnsembleVotes { get; set; }
 
+    /// <summary>Distributions by source classifier. Empty when no complete probabilities are available.</summary>
+    public List<AiModelProbabilityDto> ModelProbabilities { get; set; } = new();
+
     /// <summary>
     /// Cờ đánh dấu phân loại thành công hay kích hoạt cơ chế Fallback
     /// </summary>

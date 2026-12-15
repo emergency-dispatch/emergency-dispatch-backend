@@ -357,6 +357,41 @@ public class IncidentServiceTests
         _rt.Verify(n => n.OutOfAreaAlertAsync(It.IsAny<OutOfAreaAlertDto>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact]
+    public async Task Detail_RestoresPerModelProbabilitiesFromExistingJsonColumns()
+    {
+        var vote = new AiModelVoteDto
+        {
+            Model = "YOLO11n-cls (7 levels)", IsAvailable = true, IncidentType = "fire", Severity = 1, Confidence = 0.4,
+            AllProbabilities = new()
+            {
+                ["fire_L1"] = 0.4, ["fire_L2"] = 0.2, ["fire_L3"] = 0.12,
+                ["accident_L1"] = 0.1, ["accident_L2"] = 0.1, ["accident_L3"] = 0.05, ["none"] = 0.03
+            }
+        };
+        var incident = new Incident
+        {
+            Title = "Probability persistence", Status = IncidentStatus.AiProcessed,
+            AiClassification = new AiClassification
+            {
+                ModelName = "TriageVL-3B", EventType = IncidentEventType.FireExplosion, SeverityScore = SeverityLevel.Level2,
+                IsSuccess = true, ConfidenceScore = 0.95,
+                EnsembleVotesJson = System.Text.Json.JsonSerializer.Serialize(new[] { vote })
+            }
+        };
+        _incidents.Setup(i => i.GetIncidentWithDetailsAsync(incident.Id, It.IsAny<CancellationToken>())).ReturnsAsync(incident);
+
+        var result = await _svc.GetIncidentByIdAsync(incident.Id);
+
+        Assert.True(result.Success);
+        var ai = result.Data!.AiClassification!;
+        var distribution = Assert.Single(ai.ModelProbabilities);
+        Assert.Equal(0.72, distribution.IncidentTypeProbabilities!["fire"], 6);
+        Assert.Equal(0.95, ai.ConfidenceScore);
+        Assert.Equal(2, ai.SeverityScore);
+        Assert.Equal(0.4, Assert.Single(ai.EnsembleVotes!).Confidence);
+    }
+
     // =============== ProcessAiAnalysis ===============
     private static AiClassificationResultDto AiResult(int severity = 2, string type = "fire", bool ok = true)
         => new() { SeverityScore = severity, IncidentType = type, IsSuccess = ok, ModelName = "TriageVL-3B", HazardTags = new() { "fire" }, ConfidenceScore = 0.9 };

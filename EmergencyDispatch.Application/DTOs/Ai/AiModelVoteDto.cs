@@ -18,6 +18,13 @@ public class AiModelVoteDto
 
     public string? ConfidenceSource { get; set; }
 
+    /// <summary>Complete seven-class softmax scores, when the model supplied them. Old records remain null.</summary>
+    public Dictionary<string, double>? AllProbabilities { get; set; }
+
+    /// <summary>Three incident-type totals, independent from top-1 Confidence used for voting.</summary>
+    public Dictionary<string, double>? IncidentTypeProbabilities
+        => AiProbabilityDistribution.GroupByIncidentType(AllProbabilities);
+
     /// <summary>false = model lỗi / chưa nạp, không tính phiếu</summary>
     public bool IsAvailable { get; set; }
 

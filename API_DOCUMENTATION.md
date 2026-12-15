@@ -1848,3 +1848,21 @@ Chưa sửa giao diện Web/Mobile. Hướng dẫn và kết quả kiểm thử:
 - GET `/api/settings/citizen-incident-alerts` yêu cầu JWT đăng nhập, bao gồm Citizen; chưa đăng nhập trả 401. PUT vẫn chỉ Admin. Đọc giá trị từ `data.values.reportCooldownMinutes`.
 - Sau khi PUT thành công, giữ key `citizenIncidentAlerts`, audit và mốc `EnabledFromUtc` do server quản lý. `ReceiveSettingsChanged` với key này được phát một lần tới `Clients.All`, tương tự `serviceArea`. Các key quản trị khác vẫn chỉ Operator/Admin.
 - FE/Mobile tải cấu hình sau khi đăng nhập, khi mở app với phiên hợp lệ, khi reconnect và khi nhận event có key `citizenIncidentAlerts`; cập nhật timer theo giá trị mới. Không gọi GET này cho Guest; HTTP 401 cần xử lý theo luồng đăng nhập. BE là nơi quyết định chặn và trả 429 kèm thông báo vi/en có số phút cấu hình.
+
+
+## Per-model incident probability distributions (2026-12-15)
+
+BE returns `data.aiClassification.modelProbabilities` on incident detail/list payloads that include AI classification.
+Each item contains `model`, `probabilitySource`, `allProbabilities` (original 3 or 7 class scores), and
+`incidentTypeProbabilities` (`fire`, `accident`, `none`). Values are fractions 0..1; multiply by 100 for display.
+For seven-class CNNs, fire/accident totals sum L1-L3; the three-class YOLO label `reject` maps to `none`.
+For example, a model distribution can be `{ "fire": 0.72, "accident": 0.25, "none": 0.03 }`.
+Label the chart with its source model: these are classifier softmax scores, not consensus probabilities or calibrated guarantees.
+`confidenceScore`, severity, and auto-dispatch voting continue to use their existing logic/top-1 confidence.
+`ensembleVotes[]` also includes `allProbabilities` and `incidentTypeProbabilities` when available.
+
+Persistence uses existing `RawResponse` (YOLO, including Dual-Engine envelopes) and `EnsembleVotesJson` (HTTP/ONNX CNNs).
+No schema migration, model retraining, extra inference, or frontend changes are required by this BE change.
+Old YOLO records with complete raw scores can be read; old CNN votes containing only top-1 scores remain null/absent.
+Show an unavailable state when `modelProbabilities` is empty or scores are null; never invent the remaining percentages.
+CNN distributions exist only when the CNN inference path actually runs. Detection vehicle counts and jam heuristic scores are excluded.

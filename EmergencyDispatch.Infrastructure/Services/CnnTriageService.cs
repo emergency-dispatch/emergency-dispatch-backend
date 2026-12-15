@@ -72,6 +72,7 @@ public class CnnTriageService : ICnnTriageService
                 var vote = new AiModelVoteDto { Model = name, Confidence = confidence, ConfidenceSource = "softmax", Error = error };
                 if (available && TryParseLabel(label, out var type, out var severity) && confidence is >= 0 and <= 1)
                 {
+                    vote.AllProbabilities = AiProbabilityDistribution.Read(m);
                     vote.IsAvailable = true;
                     vote.IncidentType = type;
                     vote.Severity = severity;

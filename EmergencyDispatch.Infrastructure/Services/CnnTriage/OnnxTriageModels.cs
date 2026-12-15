@@ -125,7 +125,7 @@ public sealed class OnnxTriageModels : IDisposable
             var logits = Run(_resnet, CnnImagePreprocessor.ResNetTensor(image), CnnImagePreprocessor.ResNetSize);
             var probs = Softmax(logits);
             _logger.LogDebug("ResNet-50 7 mức: {Ms} ms", sw.ElapsedMilliseconds);
-            return Vote(CnnTriageService.ModelNames[0], Best(ResNetLabels, probs), null);
+            return Vote(CnnTriageService.ModelNames[0], Best(ResNetLabels, probs), null, Scores(ResNetLabels, probs));
         }
         catch (Exception ex)
         {
@@ -143,7 +143,7 @@ public sealed class OnnxTriageModels : IDisposable
             // Đầu ra ultralytics classify đã là softmax; phòng khi xuất lại không có softmax
             var sum = output.Sum();
             var probs = output.All(p => p >= 0) && Math.Abs(sum - 1) < 1e-3 ? output : Softmax(output);
-            return Vote(CnnTriageService.ModelNames[1], Best(_yoloLabels, probs), null);
+            return Vote(CnnTriageService.ModelNames[1], Best(_yoloLabels, probs), null, Scores(_yoloLabels, probs));
         }
         catch (Exception ex)
         {
@@ -189,7 +189,12 @@ public sealed class OnnxTriageModels : IDisposable
         return (labels[best], probs[best]);
     }
 
-    private static AiModelVoteDto Vote(string model, (string Label, double Confidence)? prediction, string? error)
+    private static Dictionary<string, double>? Scores(string[] labels, float[] probs)
+        => AiProbabilityDistribution.Validate(labels.Select((label, i) => (label, score: (double)probs[i]))
+            .ToDictionary(p => p.label, p => p.score));
+
+    private static AiModelVoteDto Vote(string model, (string Label, double Confidence)? prediction, string? error,
+        Dictionary<string, double>? probabilities = null)
     {
         var vote = new AiModelVoteDto { Model = model, ConfidenceSource = "softmax", Error = error };
         if (prediction is { } p && CnnTriageService.TryParseLabel(p.Label, out var type, out var severity))
@@ -198,6 +203,7 @@ public sealed class OnnxTriageModels : IDisposable
             vote.IncidentType = type;
             vote.Severity = severity;
             vote.Confidence = Math.Round(p.Confidence, 6);
+            vote.AllProbabilities = probabilities;
         }
         return vote;
     }

@@ -81,6 +81,8 @@ public class DualEngineAiService : IAiClassificationService
 
         // ── Consensus Decision Matrix ──────────────────────────────────
         var finalResult = ApplyConsensus(yoloResult, qwenResult, overallStopwatch.ElapsedMilliseconds);
+        // Keep classifier scores attributed to YOLO; they are not the merged Qwen/YOLO confidence.
+        finalResult.ModelProbabilities = yoloResult?.ModelProbabilities ?? new();
 
         _logger.LogInformation(
             "✅ Dual-Engine AI hoàn tất: FinalType={Type}, FinalSeverity={Sev}, Engine={Engine} ({TotalMs}ms)",

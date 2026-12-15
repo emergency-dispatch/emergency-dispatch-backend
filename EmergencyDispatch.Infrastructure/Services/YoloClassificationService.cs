@@ -161,6 +161,7 @@ public class YoloClassificationService
                 TrafficJamEvidenceEn = ReadText(root, "traffic_jam_evidence_en"),
                 IsSuccess = true,
                 ModelName = "YOLO11n (Dual: accident-fire + jam)",
+                ModelProbabilities = AiProbabilityDistribution.ReadYoloModels(responseBody),
                 RawResponse = responseBody,
                 ProcessingDurationMs = stopwatch.ElapsedMilliseconds
             });

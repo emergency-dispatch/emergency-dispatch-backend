@@ -2215,3 +2215,21 @@ Web:
 Mobile:
 - `RegisterScreen.tsx` đã chuyển sang `OtpVerification` sau khi đăng ký, không cần sửa.
 - `LoginScreen.tsx` (khối `catch` của đăng nhập email, khoảng dòng 142): khi message chứa "xác thực" hoặc "verify", điều hướng sang `OtpVerification` với `{ emailOrPhone: email, flow: 'register' }` và gọi `/auth/resend-verification` để gửi mã mới; hiện tại chỉ hiện lỗi.
+
+
+## Per-model incident probability distributions (2026-12-15)
+
+BE returns `data.aiClassification.modelProbabilities` on incident detail/list payloads that include AI classification.
+Each item contains `model`, `probabilitySource`, `allProbabilities` (original 3 or 7 class scores), and
+`incidentTypeProbabilities` (`fire`, `accident`, `none`). Values are fractions 0..1; multiply by 100 for display.
+For seven-class CNNs, fire/accident totals sum L1-L3; the three-class YOLO label `reject` maps to `none`.
+For example, a model distribution can be `{ "fire": 0.72, "accident": 0.25, "none": 0.03 }`.
+Label the chart with its source model: these are classifier softmax scores, not consensus probabilities or calibrated guarantees.
+`confidenceScore`, severity, and auto-dispatch voting continue to use their existing logic/top-1 confidence.
+`ensembleVotes[]` also includes `allProbabilities` and `incidentTypeProbabilities` when available.
+
+Persistence uses existing `RawResponse` (YOLO, including Dual-Engine envelopes) and `EnsembleVotesJson` (HTTP/ONNX CNNs).
+No schema migration, model retraining, extra inference, or frontend changes are required by this BE change.
+Old YOLO records with complete raw scores can be read; old CNN votes containing only top-1 scores remain null/absent.
+Show an unavailable state when `modelProbabilities` is empty or scores are null; never invent the remaining percentages.
+CNN distributions exist only when the CNN inference path actually runs. Detection vehicle counts and jam heuristic scores are excluded.
