@@ -432,6 +432,7 @@ public class AiClassificationService : IAiClassificationService
                 ConfidenceScore = confidence,
                 // "logprob" = xác suất token (được xét tự điều phối); "heuristic" / "unparseable" thì không
                 ConfidenceSource = confidenceSource,
+                ModelProbabilities = AiProbabilityDistribution.ReadModels(content),
                 IsSuccess = true,
                 ModelName = "Qwen2.5-VL-3B-LoRA (Local GPU)",
                 RawResponse = content,

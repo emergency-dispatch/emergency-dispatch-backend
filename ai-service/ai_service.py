@@ -18,6 +18,7 @@ from bitsandbytes.nn.modules import Linear4bit
 from peft import PeftModel
 import peft.tuners.lora.bnb as peft_bnb
 from qwen_vl_utils import process_vision_info
+from triage_probabilities import PROBABILITY_SOURCE, score_incident_type_probabilities
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -43,7 +44,7 @@ app.add_middleware(
 
 # Phiên bản service: notebook Kaggle và /health in ra để biết đang chạy bản nào.
 # Bản cũ không có trường này (cũng không có confidence_source) → độ tin cậy luôn 0.95 / 0.85
-SERVICE_VERSION = "2026-11-29b"
+SERVICE_VERSION = "2026-12-15-class-probabilities"
 
 # Cấu hình đường dẫn model
 BASE_MODEL_ID = "unsloth/Qwen2.5-VL-3B-Instruct-unsloth-bnb-4bit"
@@ -60,6 +61,8 @@ MAX_IMAGE_SIDE = int(os.environ.get("AI_MAX_IMAGE_SIDE", "384"))
 ALLOW_LOCAL_PATHS = os.environ.get("AI_ALLOW_LOCAL_PATHS", "1") == "1"
 #   AI_TRANSLATE         : "1" (mặc định) dịch mô tả sang ngôn ngữ còn thiếu bằng model gốc (tắt LoRA); "0" = tắt
 TRANSLATE_ENABLED = os.environ.get("AI_TRANSLATE", "1") == "1"
+# Extra serial label-scoring passes; disable to retain the previous inference cost.
+CLASS_PROBABILITIES_ENABLED = os.environ.get("AI_CLASS_PROBABILITIES", "1") == "1"
 #   AI_LATIN_ONLY        : "1" (mặc định) cấm model sinh chữ ngoài bảng Latin (Qwen hay chêm tiếng Trung giữa câu
 #                          tiếng Việt, VD "vụ hỏa hoạn结构性重大。"); "0" = tắt
 LATIN_ONLY_ENABLED = os.environ.get("AI_LATIN_ONLY", "1") == "1"
@@ -295,6 +298,11 @@ class AnalyzeResponse(BaseModel):
     confidence_source: str = "heuristic"
     type_probability: Optional[float] = None
     severity_probability: Optional[float] = None
+    # Relative three-type scores, separate from auto-dispatch confidence.
+    all_probabilities: Optional[dict[str, float]] = None
+    probability_source: Optional[str] = None
+    probability_time_ms: int = 0
+    probability_error: Optional[str] = None
     raw_response: str
     inference_time_ms: int
     model_name: str = "Qwen2.5-VL-3B-LoRA"
@@ -310,6 +318,7 @@ def health_check():
         "model_ready": is_model_ready,
         "service_version": SERVICE_VERSION,
         "confidence_mode": "logprob",
+        "class_probability_mode": PROBABILITY_SOURCE if CLASS_PROBABILITIES_ENABLED else "disabled",
         "translation": TRANSLATE_ENABLED,
         "latin_only": generation_filters() is not None,
     }
@@ -664,11 +673,28 @@ async def analyze_incident(
             clean_up_tokenization_spaces=False
         )[0]
 
-        inference_time_ms = int((time.time() - start_time) * 1000)
+        # Release generation scores/cache before extra forwards to limit peak VRAM.
+        del generation, generated_ids, generated_ids_trimmed
         parsed = extract_json(output_text)
         parse_status = parsed.pop("_parse", "ok")
         if parse_status != "ok":
             print(f"[AI Service] JSON {parse_status}: {output_text[:300]!r}")
+
+        all_probabilities = None
+        probability_source = None
+        probability_time_ms = 0
+        probability_error = None
+        if CLASS_PROBABILITIES_ENABLED and parse_status != "failed":
+            probability_started = time.perf_counter()
+            try:
+                all_probabilities = score_incident_type_probabilities(model, processor.tokenizer, inputs)
+                probability_source = PROBABILITY_SOURCE
+            except Exception as error:
+                # Missing display scores must not discard the original classification.
+                probability_error = f"Class probability scoring unavailable: {type(error).__name__}"
+                print(f"[AI Service] {probability_error}: {error}")
+            probability_time_ms = int((time.perf_counter() - probability_started) * 1000)
+        inference_time_ms = int((time.time() - start_time) * 1000)
 
         incident_type = str(parsed.get("incident_type", "none")).lower()
         if incident_type not in ("fire", "accident", "none"):
@@ -732,6 +758,10 @@ async def analyze_incident(
             confidence_source=confidence_source,
             type_probability=type_probability,
             severity_probability=severity_probability,
+            all_probabilities=all_probabilities,
+            probability_source=probability_source,
+            probability_time_ms=probability_time_ms,
+            probability_error=probability_error,
             raw_response=output_text,
             inference_time_ms=inference_time_ms,
             model_name="Qwen2.5-VL-3B-LoRA"

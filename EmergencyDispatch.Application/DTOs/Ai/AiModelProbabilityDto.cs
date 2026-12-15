@@ -1,6 +1,6 @@
 namespace EmergencyDispatch.Application.DTOs.Ai;
 
-/// <summary>Phan bo rieng cua mot classifier / Per-class scores from one classifier, not consensus confidence.</summary>
+/// <summary>Per-model class scores for display; not consensus or auto-dispatch confidence.</summary>
 public class AiModelProbabilityDto
 {
     public string Model { get; set; } = string.Empty;

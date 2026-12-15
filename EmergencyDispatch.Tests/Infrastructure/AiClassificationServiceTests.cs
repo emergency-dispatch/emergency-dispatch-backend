@@ -30,6 +30,41 @@ public class AiClassificationServiceTests
 
     private const string LocalJson = "{\"incident_type\":\"fire\",\"severity_level\":2,\"traffic_jam\":false,\"description\":\"Cháy xe máy\",\"description_en\":\"A motorbike is on fire\",\"confidence\":0.87,\"tags\":[\"fire\",\"smoke\"]}";
 
+    [Fact]
+    public async Task Local_TypeDistribution_DoesNotChangeConfidence()
+    {
+        var body = JsonSerializer.Serialize(new
+        {
+            incident_type = "fire", severity_level = 2, confidence = 0.96, confidence_source = "logprob",
+            probability_source = "logprob-label-sequence",
+            all_probabilities = new { fire = 0.72, accident = 0.25, none = 0.03 }, description = "Fire"
+        });
+        var result = await Svc(FakeHttpHandler.Json(body), null).AnalyzeAsync(Img);
+        var model = Assert.Single(result.ModelProbabilities);
+        Assert.Equal("TriageVL-3B", model.Model);
+        Assert.Equal("logprob-label-sequence", model.ProbabilitySource);
+        Assert.Equal(0.72, model.IncidentTypeProbabilities!["fire"]);
+        Assert.Equal(0.96, result.ConfidenceScore);
+        Assert.Equal("logprob", result.ConfidenceSource);
+        var stored = EmergencyDispatch.Application.Localization.AiTextLocalization.Capture(result);
+        Assert.Equal(0.03, Assert.Single(EmergencyDispatch.Application.DTOs.Ai.AiProbabilityDistribution.ReadModels(stored))
+            .AllProbabilities!["none"]);
+    }
+
+    [Theory]
+    [InlineData("self-reported", 0.72, 0.25, 0.03)]
+    [InlineData("logprob-label-sequence", 72, 25, 3)]
+    [InlineData("logprob-label-sequence", 0.2, 0.2, 0.2)]
+    public async Task Local_InvalidDistribution_IsOmitted(string source, double fire, double accident, double none)
+    {
+        var body = JsonSerializer.Serialize(new { incident_type = "fire", severity_level = 2, confidence = 0.96,
+            probability_source = source, all_probabilities = new { fire, accident, none } });
+        var result = await Svc(FakeHttpHandler.Json(body), null).AnalyzeAsync(Img);
+        Assert.True(result.IsSuccess);
+        Assert.Empty(result.ModelProbabilities);
+        Assert.Equal(0.96, result.ConfidenceScore);
+    }
+
     // -------- local TriageVL service --------
     [Fact]
     public async Task Local_Success_IsUsed_AndOpenRouterNotCalled()

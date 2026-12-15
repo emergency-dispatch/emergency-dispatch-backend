@@ -95,6 +95,11 @@ if not current:
                      "(emergency-dispatch-backend/ai-service/ai_service.py) lên dataset → New Version, "
                      "rồi trong notebook bấm ⋮ cạnh dataset → Check for updates.")
 os.makedirs(WORK_DIR, exist_ok=True)
+helper = os.path.join(os.path.dirname(current[0]), "triage_probabilities.py")
+if "from triage_probabilities import" in open(current[0], encoding="utf-8").read():
+    if not os.path.isfile(helper):
+        raise SystemExit("Missing triage_probabilities.py. Upload it beside ai_service.py in the Kaggle dataset.")
+    shutil.copy(helper, os.path.join(WORK_DIR, "triage_probabilities.py"))
 shutil.copy(current[0], os.path.join(WORK_DIR, "ai_service.py"))
 print(f"   service : {current[0]} (phiên bản {service_version(current[0])})\n   adapter : {adapter_dir}")
 

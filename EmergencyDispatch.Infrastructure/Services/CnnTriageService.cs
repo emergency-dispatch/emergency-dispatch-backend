@@ -69,7 +69,7 @@ public class CnnTriageService : ICnnTriageService
                 double? confidence = m.TryGetProperty("confidence", out var c) && c.ValueKind == JsonValueKind.Number ? c.GetDouble() : null;
                 var error = m.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
 
-                var vote = new AiModelVoteDto { Model = name, Confidence = confidence, ConfidenceSource = "softmax", Error = error };
+                var vote = new AiModelVoteDto { Model = name, Confidence = confidence, ConfidenceSource = "softmax", ProbabilitySource = "softmax", Error = error };
                 if (available && TryParseLabel(label, out var type, out var severity) && confidence is >= 0 and <= 1)
                 {
                     vote.AllProbabilities = AiProbabilityDistribution.Read(m);
