@@ -2233,3 +2233,23 @@ No schema migration, model retraining, extra inference, or frontend changes are 
 Old YOLO records with complete raw scores can be read; old CNN votes containing only top-1 scores remain null/absent.
 Show an unavailable state when `modelProbabilities` is empty or scores are null; never invent the remaining percentages.
 CNN distributions exist only when the CNN inference path actually runs. Detection vehicle counts and jam heuristic scores are excluded.
+
+---
+
+## Chỉ đường tránh điểm ùn tắc đã xác nhận (backend đổi 15/12/2026)
+
+Backend:
+- Khi Điều phối viên **xác nhận ùn tắc** cho một sự cố (`TrafficJamStatus = Confirmed`), vị trí sự cố đó thành "điểm cần tránh" cho tới khi sự cố xong / hủy / bị gom. Cập nhật sau tối đa 20 giây.
+- `GET /api/dispatch/assignments/{id}/route` (dẫn đường cho tổ) và tuyến xe trên màn theo dõi của người dân đã **tự tránh** các điểm này: OSRM xin thêm tuyến thay thế, nếu không có thì đi vòng qua điểm trung gian hai bên điểm ùn tắc. Điểm ùn tắc cách điểm xuất phát / đích dưới 300 m không tránh (thường chính là sự cố xe đang tới).
+- `AssignmentRouteDto` thêm 2 trường:
+  - `reroutedAroundTrafficJam` (bool): tuyến ngắn nhất đi qua ùn tắc nên đã đổi tuyến.
+  - `trafficJamsOnRoute` (int): số điểm ùn tắc tuyến vẫn đi qua; > 0 nghĩa là không có tuyến tránh.
+- API mới `GET /api/traffic/avoid-points` (Operator, Admin, RescueStaff): danh sách tối đa 50 điểm `{ incidentId, latitude, longitude, locationAddress, confirmedAt }`.
+
+Mobile (hiện màn nhiệm vụ của tổ tự gọi Mapbox trong `mapbox.service.ts` `getRouteWithDetails`, nên chưa được tránh):
+- Cách nên làm: màn dẫn đường của tổ (`IncidentOverviewScreen.tsx` dòng ~303, `IncidentTacticalMap.tsx`, `EmergencyAlertModal.tsx`) lấy tuyến từ `GET /api/dispatch/assignments/{assignmentId}/route?fromLat=&fromLng=` thay vì Mapbox; giữ Mapbox làm dự phòng khi API lỗi.
+- Nếu vẫn dùng Mapbox: gọi `/api/traffic/avoid-points`, bỏ điểm cách điểm đi / đích dưới 300 m, thêm vào URL Directions `&exclude=` + các `point(<lng> <lat>)` nối bằng dấu phẩy (encode URL). Kiểm tra lại giới hạn số điểm và profile hỗ trợ trong tài liệu Mapbox Directions trước khi dùng.
+- Khi `reroutedAroundTrafficJam = true`: hiện nhãn "Đã đổi tuyến tránh ùn tắc". Khi `trafficJamsOnRoute > 0`: cảnh báo "Tuyến đi qua điểm ùn tắc đã xác nhận".
+
+Web (Operator live map):
+- Tuyến vẽ bằng Mapbox (`mapboxService.ts` dòng ~437) cũng chưa tránh. Áp dụng cách tương tự: lấy từ API backend hoặc thêm `exclude=point(...)` từ `/api/traffic/avoid-points`.

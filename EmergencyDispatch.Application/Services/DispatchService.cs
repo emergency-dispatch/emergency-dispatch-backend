@@ -1303,7 +1303,9 @@ public class DispatchService : IDispatchService
             Steps = route.Steps,
             DistanceKm = route.DistanceKm,
             DurationMinutes = route.DurationMinutes,
-            IsApproximate = route.IsApproximate
+            IsApproximate = route.IsApproximate,
+            ReroutedAroundTrafficJam = route.ReroutedAroundTrafficJam,
+            TrafficJamsOnRoute = route.TrafficJamsOnRoute
         });
     }
 

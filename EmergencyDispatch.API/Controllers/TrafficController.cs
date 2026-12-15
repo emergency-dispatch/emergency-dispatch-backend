@@ -67,6 +67,22 @@ public class TrafficController : ControllerBase
     }
 
     /// <summary>
+    /// Điểm ùn tắc đã được Điều phối viên xác nhận (sự cố còn mở) để app chỉ đường tránh – Operator, Admin, RescueStaff
+    /// </summary>
+    /// <remarks>
+    /// Tối đa 50 điểm, cập nhật sau tối đa 20 giây. Tuyến của GET /api/dispatch/assignments/{id}/route đã tự tránh các điểm này;
+    /// app tự gọi Mapbox thì truyền chúng vào tham số exclude=point(lng lat).
+    /// </remarks>
+    [HttpGet("avoid-points")]
+    [Authorize(Roles = "Operator,Admin,RescueStaff")]
+    [ProducesResponseType(typeof(ApiResponseDto<IReadOnlyList<TrafficAvoidPointDto>>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetAvoidPoints([FromServices] ITrafficAvoidanceProvider avoidance, CancellationToken cancellationToken)
+    {
+        var points = await avoidance.GetAvoidPointsAsync(cancellationToken);
+        return Ok(ApiResponseDto<IReadOnlyList<TrafficAvoidPointDto>>.SuccessResult(points));
+    }
+
+    /// <summary>
     /// Chi tiết một điểm nghẽn (kể cả đã giải tỏa / hết hạn) – Operator, Admin, RescueStaff
     /// </summary>
     [HttpGet("{id:guid}")]

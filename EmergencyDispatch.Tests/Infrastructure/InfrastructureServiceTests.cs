@@ -1,5 +1,7 @@
 using System.Net;
 using EmergencyDispatch.Application.DTOs.Ai;
+using EmergencyDispatch.Application.DTOs.Dispatch;
+using EmergencyDispatch.Application.Interfaces;
 using EmergencyDispatch.Infrastructure.BackgroundJobs;
 using EmergencyDispatch.Infrastructure.Services;
 using Microsoft.Extensions.Caching.Memory;
@@ -153,6 +155,90 @@ public class OsrmRoutingServiceTests
         Assert.Equal(3, r.Points.Count);
         Assert.Equal(10.77, r.Points[0].Latitude);
         Assert.StartsWith("http://osrm.test/route/v1/driving/106.700000,10.770000;106.720000,10.730000", h.Requests[0].RequestUri!.ToString());
+    }
+
+    // ---------------- Tránh điểm ùn tắc đã xác nhận ----------------
+    private sealed class FixedAvoidance(params (double Lat, double Lng)[] points) : ITrafficAvoidanceProvider
+    {
+        public Task<IReadOnlyList<EmergencyDispatch.Application.DTOs.Traffic.TrafficAvoidPointDto>> GetAvoidPointsAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<EmergencyDispatch.Application.DTOs.Traffic.TrafficAvoidPointDto>>(points
+                .Select(p => new EmergencyDispatch.Application.DTOs.Traffic.TrafficAvoidPointDto { IncidentId = Guid.NewGuid(), Latitude = p.Lat, Longitude = p.Lng })
+                .ToList());
+    }
+
+    private static OsrmRoutingService AvoidSvc(FakeHttpHandler handler, params (double Lat, double Lng)[] jams)
+        => new(new FakeHttpClientFactory().With(OsrmRoutingService.HttpClientName, handler), new MemoryCache(new MemoryCacheOptions()),
+            TestHelpers.Config(("Routing:OsrmBaseUrl", "http://osrm.test")), NullLogger<OsrmRoutingService>.Instance, new FixedAvoidance(jams));
+
+    // Tuyến chính đi qua (10.75, 106.71); tuyến thay thế vòng về phía tây, chậm hơn
+    private const string PrimaryAndAlternativeJson =
+        "{\"routes\":[" +
+        "{\"distance\":5230,\"duration\":612,\"geometry\":{\"coordinates\":[[106.70,10.77],[106.71,10.75],[106.72,10.73]]}}," +
+        "{\"distance\":6900,\"duration\":760,\"geometry\":{\"coordinates\":[[106.70,10.77],[106.69,10.75],[106.72,10.73]]}}]}";
+
+    [Fact]
+    public async Task GetRoute_PicksAlternativeAvoidingConfirmedJam()
+    {
+        var h = FakeHttpHandler.Json(PrimaryAndAlternativeJson);
+
+        var r = await AvoidSvc(h, (10.75, 106.71)).GetRouteAsync(10.77, 106.70, 10.73, 106.72);
+
+        Assert.True(r.ReroutedAroundTrafficJam);
+        Assert.Equal(0, r.TrafficJamsOnRoute);
+        Assert.Equal(12.7, r.DurationMinutes);
+        Assert.Equal(106.69, r.Points[1].Longitude);
+        Assert.Contains("alternatives=3", h.Requests[0].RequestUri!.ToString());
+    }
+
+    [Fact]
+    public async Task GetRoute_JamAtDestination_IsNotAvoided()
+    {
+        var h = FakeHttpHandler.Json(RouteJson);
+
+        // Điểm ùn tắc chính là sự cố xe đang tới: không tránh, không xin tuyến thay thế
+        var r = await AvoidSvc(h, (10.7301, 106.7201)).GetRouteAsync(10.77, 106.70, 10.73, 106.72);
+
+        Assert.False(r.ReroutedAroundTrafficJam);
+        Assert.DoesNotContain("alternatives", h.Requests[0].RequestUri!.ToString());
+    }
+
+    [Fact]
+    public async Task GetRoute_NoAlternative_DetoursThroughViaPoint()
+    {
+        const string detourJson = "{\"routes\":[{\"distance\":7400,\"duration\":800,\"geometry\":{\"coordinates\":[[106.70,10.77],[106.68,10.74],[106.72,10.73]]}}]}";
+        var h = new FakeHttpHandler(req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            var json = path.Count(c => c == ';') == 2 ? detourJson : RouteJson;
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") };
+        });
+
+        var r = await AvoidSvc(h, (10.75, 106.71)).GetNavigationRouteAsync(10.77, 106.70, 10.73, 106.72);
+
+        Assert.True(r.ReroutedAroundTrafficJam);
+        Assert.Equal(0, r.TrafficJamsOnRoute);
+        Assert.Equal(3, h.Requests.Count); // tuyến chính + 2 điểm đi vòng hai bên
+    }
+
+    [Fact]
+    public async Task GetRoute_NoWayAround_ReturnsFastestAndReportsJam()
+    {
+        var h = FakeHttpHandler.Json(RouteJson);
+
+        var r = await AvoidSvc(h, (10.75, 106.71)).GetRouteAsync(10.77, 106.70, 10.73, 106.72);
+
+        Assert.False(r.ReroutedAroundTrafficJam);
+        Assert.Equal(1, r.TrafficJamsOnRoute);
+        Assert.Equal(10.2, r.DurationMinutes);
+    }
+
+    [Fact]
+    public void DistanceToPolyline_MeasuresPerpendicularDistance()
+    {
+        var line = new List<RoutePointDto> { new(10.75, 106.70), new(10.75, 106.72) };
+
+        // 0,001 độ vĩ ≈ 111 m về phía bắc của đoạn thẳng đông-tây
+        Assert.InRange(OsrmRoutingService.DistanceToPolylineMeters(10.751, 106.71, line), 105, 117);
     }
 
     [Fact]

@@ -100,7 +100,10 @@ builder.Services.AddDbContext<ApplicationDbContext>(options =>
     if (!string.IsNullOrEmpty(connectionString))
     {
         // PostGIS: kiểu geography / hàm ST_* qua NetTopologySuite
-        options.UseNpgsql(connectionString, npgsql => npgsql.UseNetTopologySuite());
+        // SplitQuery mặc định: Include nhiều collection không tạo JOIN tích Descartes (hết cảnh báo MultipleCollectionIncludeWarning)
+        options.UseNpgsql(connectionString, npgsql => npgsql
+            .UseNetTopologySuite()
+            .UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery));
         options.ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning));
     }
 });
@@ -261,6 +264,8 @@ builder.Services.AddHttpClient(EmergencyDispatch.Infrastructure.Services.OsrmRou
     // Máy chủ OSRM demo từ chối (403) request không có User-Agent
     client.DefaultRequestHeaders.UserAgent.ParseAdd("EmergencyDispatch-SEP490/1.0");
 });
+// Điểm ùn tắc đã xác nhận: OSRM chọn tuyến tránh (Routing:AvoidRadiusMeters / AvoidEndpointClearanceMeters / AvoidDetourOffsetMeters)
+builder.Services.AddSingleton<ITrafficAvoidanceProvider, EmergencyDispatch.Infrastructure.Services.TrafficAvoidanceProvider>();
 builder.Services.AddSingleton<IRoutingService, EmergencyDispatch.Infrastructure.Services.OsrmRoutingService>();
 builder.Services.AddScoped<IReportService, ReportService>();
 builder.Services.AddScoped<IReportFileGenerator, EmergencyDispatch.Infrastructure.Services.ReportFileGenerator>();

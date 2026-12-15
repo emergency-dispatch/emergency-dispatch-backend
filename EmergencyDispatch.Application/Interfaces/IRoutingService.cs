@@ -22,6 +22,16 @@ public sealed class RouteResult
     /// Các bước rẽ (chỉ có khi gọi GetNavigationRouteAsync và máy chủ chỉ đường trả về được)
     /// </summary>
     public List<RouteStepDto> Steps { get; init; } = new();
+
+    /// <summary>
+    /// true = tuyến ngắn nhất đi qua điểm ùn tắc đã xác nhận nên đã chọn tuyến khác để tránh
+    /// </summary>
+    public bool ReroutedAroundTrafficJam { get; init; }
+
+    /// <summary>
+    /// Số điểm ùn tắc đã xác nhận mà tuyến trả về vẫn đi qua (0 = tránh được hết; &gt; 0 = không có tuyến tránh)
+    /// </summary>
+    public int TrafficJamsOnRoute { get; init; }
 }
 
 /// <summary>

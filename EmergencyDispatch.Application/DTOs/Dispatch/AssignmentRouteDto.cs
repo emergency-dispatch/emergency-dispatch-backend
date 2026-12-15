@@ -58,4 +58,14 @@ public class AssignmentRouteDto
     /// true = máy chủ chỉ đường lỗi: Points là đoạn thẳng 2 điểm, quãng đường / thời gian theo chim bay (FE vẽ nét đứt)
     /// </summary>
     public bool IsApproximate { get; set; }
+
+    /// <summary>
+    /// true = tuyến ngắn nhất đi qua điểm ùn tắc đã xác nhận nên đã đổi sang tuyến khác
+    /// </summary>
+    public bool ReroutedAroundTrafficJam { get; set; }
+
+    /// <summary>
+    /// Số điểm ùn tắc đã xác nhận tuyến này vẫn đi qua (&gt; 0 = không tìm được tuyến tránh, FE nên cảnh báo tổ)
+    /// </summary>
+    public int TrafficJamsOnRoute { get; set; }
 }
