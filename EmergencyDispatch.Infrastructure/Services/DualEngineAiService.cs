@@ -81,8 +81,10 @@ public class DualEngineAiService : IAiClassificationService
 
         // ── Consensus Decision Matrix ──────────────────────────────────
         var finalResult = ApplyConsensus(yoloResult, qwenResult, overallStopwatch.ElapsedMilliseconds);
-        // Keep classifier scores attributed to YOLO; they are not the merged Qwen/YOLO confidence.
-        finalResult.ModelProbabilities = yoloResult?.ModelProbabilities ?? new();
+        // Preserve source-specific distributions, independent from consensus confidence.
+        finalResult.ModelProbabilities = qwenResult.ModelProbabilities
+            .Concat(yoloResult?.ModelProbabilities ?? new())
+            .GroupBy(p => p.Model, StringComparer.Ordinal).Select(g => g.First()).ToList();
 
         _logger.LogInformation(
             "✅ Dual-Engine AI hoàn tất: FinalType={Type}, FinalSeverity={Sev}, Engine={Engine} ({TotalMs}ms)",
@@ -516,7 +518,8 @@ public class DualEngineAiService : IAiClassificationService
                 severity = qwen.SeverityScore,
                 confidence = qwen.ConfidenceScore,
                 isTrafficJam = qwen.IsTrafficJam,
-                durationMs = qwen.ProcessingDurationMs
+                durationMs = qwen.ProcessingDurationMs,
+                rawResponse = qwen.RawResponse
             }
         };
 

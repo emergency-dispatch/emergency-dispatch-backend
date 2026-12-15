@@ -196,7 +196,7 @@ public sealed class OnnxTriageModels : IDisposable
     private static AiModelVoteDto Vote(string model, (string Label, double Confidence)? prediction, string? error,
         Dictionary<string, double>? probabilities = null)
     {
-        var vote = new AiModelVoteDto { Model = model, ConfidenceSource = "softmax", Error = error };
+        var vote = new AiModelVoteDto { Model = model, ConfidenceSource = "softmax", ProbabilitySource = "softmax", Error = error };
         if (prediction is { } p && CnnTriageService.TryParseLabel(p.Label, out var type, out var severity))
         {
             vote.IsAvailable = true;

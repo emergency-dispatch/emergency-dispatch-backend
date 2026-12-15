@@ -18,7 +18,10 @@ public class AiModelVoteDto
 
     public string? ConfidenceSource { get; set; }
 
-    /// <summary>Complete seven-class softmax scores, when the model supplied them. Old records remain null.</summary>
+    /// <summary>softmax (CNN) or logprob-label-sequence (VLM); independent from ConfidenceSource.</summary>
+    public string? ProbabilitySource { get; set; }
+
+    /// <summary>Complete 3/7-class scores when measured by the model. Old records remain null.</summary>
     public Dictionary<string, double>? AllProbabilities { get; set; }
 
     /// <summary>Three incident-type totals, independent from top-1 Confidence used for voting.</summary>

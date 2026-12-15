@@ -1866,3 +1866,28 @@ No schema migration, model retraining, extra inference, or frontend changes are 
 Old YOLO records with complete raw scores can be read; old CNN votes containing only top-1 scores remain null/absent.
 Show an unavailable state when `modelProbabilities` is empty or scores are null; never invent the remaining percentages.
 CNN distributions exist only when the CNN inference path actually runs. Detection vehicle counts and jam heuristic scores are excluded.
+
+
+## TriageVL three-type distribution (2026-12-15)
+
+The local AI service now scores complete JSON label continuations for `fire`, `accident`, and `none`,
+including the closing quote, with the same photo, prompt, and active LoRA adapter. It sums token log-likelihoods
+and normalizes over these three alternatives. `probability_source` is `logprob-label-sequence`.
+These are relative closed-set scores, not calibrated incident probabilities or seven-class severity scores.
+The original `confidence = type_probability * severity_probability` and auto-dispatch thresholds are unchanged.
+The distribution may differ from the generated label/confidence; do not use it for dispatch eligibility.
+
+AI responses add `all_probabilities`, `probability_source`, `probability_time_ms`, and `probability_error`.
+BE exposes the Triage model in `aiClassification.modelProbabilities` and its `ensembleVotes[].allProbabilities`
+when voting runs. `ensembleVotes[].probabilitySource` is separate from `confidenceSource`.
+Raw JSON survives Dual-Engine consensus and existing storage columns; no database migration is required.
+Old services, cloud fallback, disabled scoring or scoring failures provide no fabricated distribution.
+FE reads each model's `incidentTypeProbabilities` and `probabilitySource` and multiplies fractions by 100.
+
+Deploy `ai-service/ai_service.py` and `ai-service/triage_probabilities.py` together, then restart the AI service.
+The updated Kaggle launcher copies the helper from the same dataset directory. `/health` reports version
+`2026-12-15-class-probabilities` and `class_probability_mode`.
+`AI_CLASS_PROBABILITIES=1` is the default; set `0` to disable extra scoring.
+Three serial forward passes use `use_cache=False` and restricted `logits_to_keep`. Benchmark latency/VRAM again
+on the actual GPU. `inference_time_ms` includes scoring; `probability_time_ms` isolates its overhead.
+No retraining is required. Forward API: https://huggingface.co/docs/transformers/v5.19.0/model_doc/qwen2_5_vl

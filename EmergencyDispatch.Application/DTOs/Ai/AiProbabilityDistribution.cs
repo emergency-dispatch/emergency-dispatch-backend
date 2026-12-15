@@ -48,8 +48,11 @@ public static class AiProbabilityDistribution
         return grouped;
     }
 
-    /// <summary>Reads existing RawResponse JSON, including legacy Dual-Engine yolo.rawResponse envelopes.</summary>
-    public static List<AiModelProbabilityDto> ReadYoloModels(string? rawResponse)
+    /// <summary>Compatibility entry point for existing YOLO clients.</summary>
+    public static List<AiModelProbabilityDto> ReadYoloModels(string? rawResponse) => ReadModels(rawResponse);
+
+    /// <summary>Reads classifier/VLM scores from stored raw JSON and Dual-Engine envelopes.</summary>
+    public static List<AiModelProbabilityDto> ReadModels(string? rawResponse)
     {
         var results = new List<AiModelProbabilityDto>();
         if (string.IsNullOrWhiteSpace(rawResponse)) return results;
@@ -64,23 +67,33 @@ public static class AiProbabilityDistribution
 
     public static List<AiModelProbabilityDto> Collect(string? rawResponse, IEnumerable<AiModelVoteDto>? votes)
     {
-        var results = ReadYoloModels(rawResponse);
+        var results = ReadModels(rawResponse);
         foreach (var vote in votes ?? Enumerable.Empty<AiModelVoteDto>())
         {
             if (!vote.IsAvailable || Validate(vote.AllProbabilities) is not { } scores) continue;
             results.Add(new AiModelProbabilityDto
             {
                 Model = vote.Model,
-                ProbabilitySource = vote.ConfidenceSource ?? "softmax",
+                ProbabilitySource = vote.ProbabilitySource ?? vote.ConfidenceSource ?? "softmax",
                 AllProbabilities = scores
             });
         }
-        return results;
+        return results.GroupBy(p => p.Model, StringComparer.Ordinal).Select(g => g.First()).ToList();
     }
 
     private static void ReadEnvelope(JsonElement root, List<AiModelProbabilityDto> results, int depth)
     {
         if (depth > 2 || root.ValueKind != JsonValueKind.Object) return;
+        // Only measured local VLM scores, never self-reported cloud percentages.
+        if (root.TryGetProperty("probability_source", out var source)
+            && source.ValueKind == JsonValueKind.String && source.GetString() == "logprob-label-sequence"
+            && Read(root) is { } triageScores)
+        {
+            results.Add(new AiModelProbabilityDto
+            {
+                Model = "TriageVL-3B", ProbabilitySource = "logprob-label-sequence", AllProbabilities = triageScores
+            });
+        }
         if (root.TryGetProperty("models", out var models) && models.ValueKind == JsonValueKind.Array)
         {
             foreach (var model in models.EnumerateArray())
@@ -100,9 +113,10 @@ public static class AiProbabilityDistribution
                 });
             }
         }
-        if (root.TryGetProperty("yolo", out var yolo) && yolo.ValueKind == JsonValueKind.Object
-            && yolo.TryGetProperty("rawResponse", out var nested))
+        foreach (var engine in new[] { "yolo", "qwen" })
         {
+            if (!root.TryGetProperty(engine, out var value) || value.ValueKind != JsonValueKind.Object
+                || !value.TryGetProperty("rawResponse", out var nested)) continue;
             if (nested.ValueKind == JsonValueKind.Object) ReadEnvelope(nested, results, depth + 1);
             else if (nested.ValueKind == JsonValueKind.String)
             {

@@ -109,6 +109,8 @@ public class AutoDispatchService : IAutoDispatchService
     {
         var ai = incident.AiClassification!;
         var type = AiClassificationResultDto.ToIncidentTypeLabel(ai.EventType);
+        var triageDistribution = AiProbabilityDistribution.ReadModels(ai.RawResponse)
+            .FirstOrDefault(p => p.Model == "TriageVL-3B");
         var votes = new List<AiModelVoteDto>
         {
             new()
@@ -118,6 +120,8 @@ public class AutoDispatchService : IAutoDispatchService
                 Severity = (int)incident.Severity,
                 Confidence = ai.ConfidenceScore,
                 ConfidenceSource = ai.ConfidenceSource,
+                ProbabilitySource = triageDistribution?.ProbabilitySource,
+                AllProbabilities = triageDistribution?.AllProbabilities,
                 IsAvailable = true,
                 InMajority = true
             }

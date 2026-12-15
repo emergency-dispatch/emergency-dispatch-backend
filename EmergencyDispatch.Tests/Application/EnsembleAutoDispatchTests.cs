@@ -77,6 +77,26 @@ public class EnsembleAutoDispatchTests
     // ---------- Luật bỏ phiếu (hàm thuần) ----------
 
     [Fact]
+    public void Verdict_TriageDistribution_NeverReplacesDispatchConfidence()
+    {
+        var incident = Fire();
+        incident.AiClassification!.RawResponse = """
+            {"probability_source":"logprob-label-sequence","all_probabilities":{"fire":0.72,"accident":0.25,"none":0.03}}
+            """;
+        var (reason, _, votes) = AutoDispatchService.EnsembleVerdict(incident,
+            new[] { Vote("ResNet-50", "fire", 2, 0.97) }, 0.9);
+        Assert.Null(reason);
+        Assert.Equal(0.96, votes[0].Confidence);
+        Assert.Equal(0.72, votes[0].AllProbabilities!["fire"]);
+        Assert.Equal("logprob-label-sequence", votes[0].ProbabilitySource);
+        var restored = AutoDispatchService.ParseVotes(System.Text.Json.JsonSerializer.Serialize(votes))!;
+        var distributions = AiProbabilityDistribution.Collect(incident.AiClassification.RawResponse, restored);
+        Assert.Single(distributions);
+        Assert.Equal(0.72, distributions[0].AllProbabilities!["fire"]);
+        Assert.Equal("logprob-label-sequence", distributions[0].ProbabilitySource);
+    }
+
+    [Fact]
     public void Verdict_OneCnnAgreesAboveThreshold_PassesWithHighestLevelOfMajority()
     {
         var inc = Fire(SeverityLevel.Level2);
