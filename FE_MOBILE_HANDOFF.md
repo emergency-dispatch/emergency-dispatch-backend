@@ -2279,3 +2279,25 @@ The updated Kaggle launcher copies the helper from the same dataset directory. `
 Three serial forward passes use `use_cache=False` and restricted `logits_to_keep`. Benchmark latency/VRAM again
 on the actual GPU. `inference_time_ms` includes scoring; `probability_time_ms` isolates its overhead.
 No retraining is required. Forward API: https://huggingface.co/docs/transformers/v5.19.0/model_doc/qwen2_5_vl
+
+---
+
+## Popup SOS mới phải tắt ở Operator khác khi đã có người nhận ca (ghi 18/12/2026)
+
+Hiện trạng (web Operator):
+- Khi có SOS mới, mọi Operator của trạm (và Admin) đều thấy modal "Cần bạn xử lý" (`IncomingIncidentToasts.tsx`).
+- Modal chỉ tự tắt khi sự cố hết `pending` (đã duyệt / hủy / chuyển trạm) — memo `incomingIncidents` trong `DispatchContext.tsx` dòng ~1600.
+- Operator A bấm "Xác minh ngay" thì modal của Operator B **vẫn còn**, vì web **không gọi API khóa mềm**: `lockIncident` có trong `DispatchContext.tsx` dòng ~1834 nhưng không component nào gọi.
+
+Backend đã có sẵn, không cần đổi:
+- `PUT /api/incidents/{id}/lock`: giữ khóa 2 phút, gọi lại mỗi ~60 giây để gia hạn. Người khác đang giữ → 409 kèm tên.
+- `DELETE /api/incidents/{id}/lock`: nhả khóa khi đóng.
+- Mỗi lần khóa / nhả, SignalR gửi `ReceiveIncidentLock` `{ incidentId, lockedByOperatorId, lockedByOperatorName, lockExpiresAt }` tới Operator của trạm phụ trách + Admin. Web đã nghe sự kiện này (`setIncidentLock`, dòng ~1098) và đã map vào `incident.lock`.
+
+Việc cần làm (web):
+1. Gọi `lockIncident(id)` khi Operator bấm "Xác minh ngay" trên modal và khi mở chi tiết ca trong Hàng đợi (`IncidentDetailDrawer`). Gia hạn mỗi 60 giây khi còn mở; gọi `DELETE .../lock` khi đóng drawer, duyệt xong hoặc rời trang.
+2. Nếu khóa trả 409: không mở chế độ thẩm định, báo "Ca đang được {tên} xử lý" (key `context.lockedByOther`).
+3. Trong memo `incomingIncidents` (hoặc ngay trong `IncomingIncidentToasts`), bỏ các ca có `incident.lock` còn hạn và `lock.operatorId !== user.id`. Khi nhận `ReceiveIncidentLock` của người khác, modal ở máy kia sẽ tự tắt; ca vẫn nằm trong Hàng đợi với nhãn "đang được X xử lý" (`IncidentRow` đã có hiển thị khóa).
+4. Khóa hết hạn hoặc bị nhả mà ca vẫn `pending` thì không cần hiện lại modal; ca vẫn còn trong Hàng đợi.
+
+Kiểm thử: mở hai trình duyệt bằng hai Operator cùng trạm, gửi một SOS. Cả hai thấy modal. A bấm "Xác minh ngay" thì modal của B tắt trong khoảng 1 giây, và dòng ca ở Hàng đợi của B hiện tên A. A đóng chi tiết thì B mở được ca.
